@@ -25,6 +25,7 @@ create table if not exists public.vehicles (
   purchase_price  numeric(14,2) not null default 0,
   purchase_date   date,
   weekly_target   numeric(14,2) not null default 350000,
+  kind            text not null default 'car' check (kind in ('car','bike')),
   status          text not null default 'active' check (status in ('active','repair','inactive')),
   driver_id       uuid references public.drivers (id) on delete set null,
   history         jsonb not null default '[]'::jsonb,
@@ -57,7 +58,9 @@ create table if not exists public.settings (
   years           integer       not null default 7 check (years between 1 and 30),
   start_month     text          not null default '2026-12' check (start_month ~ '^\d{4}-\d{2}$'),
   break_even      numeric(14,2) not null default 219000,
-  default_target  numeric(14,2) not null default 350000
+  default_target  numeric(14,2) not null default 350000,
+  default_target_bike numeric(14,2) not null default 70000,
+  break_even_bike numeric(14,2) not null default 0
 );
 
 -- Indexes for owner lookups and foreign keys
