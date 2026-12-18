@@ -2,7 +2,7 @@
 "use strict";
 const INCOME_CATS = ["Weekly hesabu","Corporate / private hire","Insurance payout","Other income"];
 const EXPENSE_CATS = ["Service","Repair","Tyres","Accident","Traffic fine","Insurance","TRA / LATRA licence","Tracker","Fuel","Driver advance","Other expense"];
-const DEFAULTS = {loanAmount:40000000, rate:0.14, years:7, startMonth:"2026-12", breakEven:219000, defaultTarget:350000};
+const DEFAULTS = {loanAmount:40000000, rate:0.14, years:7, startMonth:"2026-12", breakEven:219000, defaultTarget:350000, defaultTargetBike:70000, breakEvenBike:0};
 const TABS = [["overview","Overview"],["vehicles","Vehicles"],["drivers","Drivers"],["entries","Earnings & expenses"],["loan","Loan"]];
 
 const S = {
@@ -15,12 +15,12 @@ const S = {
 
 /* ---------- Supabase field mapping (app uses camelCase, database uses snake_case) ---------- */
 const FIELDS = {
-  vehicles:{plate:"plate",model:"model",year:"year",purchasePrice:"purchase_price",purchaseDate:"purchase_date",weeklyTarget:"weekly_target",status:"status",driverId:"driver_id",history:"history",notes:"notes",createdAt:"created_at"},
+  vehicles:{plate:"plate",model:"model",year:"year",purchasePrice:"purchase_price",purchaseDate:"purchase_date",weeklyTarget:"weekly_target",kind:"kind",status:"status",driverId:"driver_id",history:"history",notes:"notes",createdAt:"created_at"},
   drivers:{name:"name",phone:"phone",licenceNo:"licence_no",nida:"nida",deposit:"deposit",startDate:"start_date",status:"status",notes:"notes",createdAt:"created_at"},
   entries:{type:"type",category:"category",amount:"amount",date:"date",vehicleId:"vehicle_id",driverId:"driver_id",note:"note",distanceKm:"distance_km",createdAt:"created_at"},
-  settings:{loanAmount:"loan_amount",rate:"rate",years:"years",startMonth:"start_month",breakEven:"break_even",defaultTarget:"default_target"}
+  settings:{loanAmount:"loan_amount",rate:"rate",years:"years",startMonth:"start_month",breakEven:"break_even",defaultTarget:"default_target",defaultTargetBike:"default_target_bike",breakEvenBike:"break_even_bike"}
 };
-const NUMERIC = new Set(["purchasePrice","weeklyTarget","deposit","amount","loanAmount","rate","years","breakEven","defaultTarget","distanceKm"]);
+const NUMERIC = new Set(["purchasePrice","weeklyTarget","deposit","amount","loanAmount","rate","years","breakEven","defaultTarget","defaultTargetBike","breakEvenBike","distanceKm"]);
 const NULLABLE = new Set(["driver_id","vehicle_id","purchase_date","start_date","distance_km"]);
 function toRow(table,obj){
   const map=FIELDS[table],row={};
@@ -115,6 +115,11 @@ function lastKmHint(vid){
 }
 function lastHesabu(vid){let best="";for(const e of S.entries)if(e.vehicleId===vid&&e.type==="income"&&e.category==="Weekly hesabu"&&e.date>best)best=e.date;return best}
 function activeVehicles(){return S.vehicles.filter(v=>v.status!=="inactive")}
+function kindOf(v){return v&&v.kind==="bike"?"bike":"car"}
+function defTarget(v){const c=cfg();return kindOf(v)==="bike"?(num(c.defaultTargetBike)||DEFAULTS.defaultTargetBike):c.defaultTarget}
+function vTarget(v){return num(v&&v.weeklyTarget)||defTarget(v)}
+function kindChip(v){return kindOf(v)==="bike"?'<span class="chip">Motorbike</span>':""}
+function countKinds(list){const c=list.filter(v=>kindOf(v)==="car").length,b=list.length-c;return [c?c+" car"+(c===1?"":"s"):"",b?b+" motorbike"+(b===1?"":"s"):""].filter(Boolean).join(", ")}
 
 /* ---------- toast ---------- */
 let toastT;
@@ -233,13 +238,11 @@ function periodName(){return S.period==="all"?"all time":monthLabel(S.period)}
 /* ---------- overview ---------- */
 function viewOverview(){
   if(!S.vehicles.length&&!S.entries.length){
-    return `<div class="panel empty"><h2>Start by adding your cars</h2><p>Register each vehicle and its driver, then record the weekly hesabu and any costs. The ledger works out profit after the loan.</p><div class="actions">${S.canWrite?`<button class="btn primary" type="button" data-act="new-vehicle">Add a vehicle</button><button class="btn" type="button" data-act="new-driver">Add a driver</button>`:""}</div></div>`;
+    return `<div class="panel empty"><h2>Start by adding your vehicles</h2><p>Register each car or motorbike and its driver, then record the weekly hesabu and any costs. The ledger works out profit after the loan.</p><div class="actions">${S.canWrite?`<button class="btn primary" type="button" data-act="new-vehicle">Add a vehicle</button><button class="btn" type="button" data-act="new-driver">Add a driver</button>`:""}</div></div>`;
   }
   const list=S.entries.filter(e=>inPeriod(e.date));
   const t=sums(list),loan=loanForPeriod(),net=t.inc-t.exp-loan;
-  const cars=Math.max(1,activeVehicles().length),wks=weeksElapsed();
-  const avg=wks>0?t.hes/(cars*wks):0,c=cfg();
-  const target=activeVehicles().length?activeVehicles().reduce((a,v)=>a+(num(v.weeklyTarget)||c.defaultTarget),0)/activeVehicles().length:c.defaultTarget;
+  const wks=weeksElapsed();
 
   const opMargin=margin(t.net,t.inc),netMargin=margin(net,t.inc),pk=perKm(t);
   const costKm=t.km>0?t.exp/t.km:null;
@@ -253,19 +256,13 @@ function viewOverview(){
     <div class="kpi"><div class="eyebrow">Distance covered</div><div class="v">${kmTxt(t.km)}</div><div class="s">${pk!=null?`${tsh(pk)} earned per km${costKm!=null?` · ${tsh(costKm)} cost per km`:""}`:"Add km from the GPS app when you record hesabu"}</div></div>
   </section>`;
 
-  // hesabu gauge
-  const scale=Math.max(target,c.breakEven,avg)*1.15||1;
-  const pct=x=>Math.min(100,x/scale*100).toFixed(1);
+  // hesabu gauges, one per vehicle type
+  const kinds=["car","bike"].filter(k=>activeVehicles().some(v=>kindOf(v)===k));
+  if(!kinds.length)kinds.push("car");
   out+=`<section class="grid2">
    <div class="panel">
-    <div class="panel-head"><h2>Hesabu per car, per week</h2><span class="num">${tsh(avg)}</span></div>
-    <div class="gauge">
-      <div class="gauge-track"><div class="gauge-fill ${avg<c.breakEven?"low":""}" style="width:${pct(avg)}%"></div>
-        <div class="gauge-mark" style="left:${pct(c.breakEven)}%"><span>Break-even ${compact(c.breakEven)}</span></div>
-        <div class="gauge-mark above" style="left:${pct(target)}%"><span>Target ${compact(target)}</span></div>
-      </div><div class="gauge-labels"></div>
-      <p class="status-line">${wks>0?`Average across ${activeVehicles().length} active car${activeVehicles().length===1?"":"s"} over ${wks.toFixed(1)} weeks. ${avg>=target?"On or above target.":avg>=c.breakEven?"Covering costs and loan, below target.":"Below break-even: the cars are not covering running costs and the loan."}`:"No weeks have passed in this period yet."}</p>
-    </div>
+    <div class="panel-head"><h2>Hesabu per ${kinds.length>1?"vehicle":kinds[0]==="bike"?"motorbike":"car"}, per week</h2></div>
+    <div style="display:grid;gap:18px">${kinds.map(k=>gaugeHTML(k,list,wks,kinds.length>1)).join("")}</div>
    </div>
    <div class="panel"><div class="panel-head"><h2>Needs attention</h2></div>${alertsHTML()}</div>
   </section>`;
@@ -302,6 +299,26 @@ function topDrivers(list){
   html+=`<p class="status-line" style="margin:10px 0 0">Ranked by what each driver brought in after costs logged against them: fines, accidents and repairs.</p>`;
   return html;
 }
+function gaugeHTML(kind,list,wks,labelled){
+  const c=cfg(),vs=activeVehicles().filter(v=>kindOf(v)===kind),ids=new Set(vs.map(v=>v.id));
+  const hes=list.filter(e=>e.type==="income"&&e.category==="Weekly hesabu"&&ids.has(e.vehicleId)).reduce((a,e)=>a+num(e.amount),0);
+  const avg=wks>0&&vs.length?hes/(vs.length*wks):0;
+  const target=vs.length?vs.reduce((a,v)=>a+vTarget(v),0)/vs.length:defTarget({kind});
+  const be=kind==="bike"?num(c.breakEvenBike):num(c.breakEven);
+  const noun=kind==="bike"?"motorbike":"car";
+  const scale=Math.max(target,be,avg)*1.15||1;
+  const pct=x=>Math.min(100,x/scale*100).toFixed(1);
+  const low=be?avg<be:avg<target;
+  const verdict=avg>=target?"On or above target.":be&&avg>=be?"Covering costs and loan, below target.":be?`Below break-even: the ${noun}s are not covering running costs and the loan.`:"Below target.";
+  return `<div class="gauge">
+    <div class="panel-head" style="margin:0">${labelled?`<h3>${kind==="bike"?"Motorbikes":"Cars"}</h3>`:"<span></span>"}<span class="num">${tsh(avg)}</span></div>
+    <div class="gauge-track"><div class="gauge-fill ${low?"low":""}" style="width:${pct(avg)}%"></div>
+      ${be?`<div class="gauge-mark" style="left:${pct(be)}%"><span>Break-even ${compact(be)}</span></div>`:""}
+      <div class="gauge-mark above" style="left:${pct(target)}%"><span>Target ${compact(target)}</span></div>
+    </div><div class="gauge-labels"></div>
+    <p class="status-line" style="margin:0">${wks>0?`Average across ${vs.length} active ${noun}${vs.length===1?"":"s"} over ${wks.toFixed(1)} weeks. ${verdict}`:"No weeks have passed in this period yet."}</p>
+  </div>`;
+}
 function byDateDesc(a,b){return (b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0)}
 
 function alertsHTML(){
@@ -327,9 +344,9 @@ function vehicleTable(list){
   const c=cfg(),wks=weeksElapsed();
   const rows=S.vehicles.map(v=>{
     const t=sums(list.filter(e=>e.vehicleId===v.id)),m=margin(t.net,t.inc),pk=perKm(t);
-    const expct=v.status==="active"&&v.driverId?(num(v.weeklyTarget)||c.defaultTarget)*wks:0;
+    const expct=v.status==="active"&&v.driverId?vTarget(v)*wks:0;
     const gap=t.hes-expct;
-    return `<tr><td><span class="plate">${esc(v.plate)}</span>${v.example?' <span class="chip ex">Example</span>':""}<div class="muted" style="font-size:.82rem;margin-top:3px">${esc(dName(v.driverId))}</div></td>
+    return `<tr><td><span class="plate">${esc(v.plate)}</span>${kindChip(v)?" "+kindChip(v):""}${v.example?' <span class="chip ex">Example</span>':""}<div class="muted" style="font-size:.82rem;margin-top:3px">${esc(dName(v.driverId))}</div></td>
       <td class="r num pos">${compact(t.inc)}</td><td class="r num neg">${compact(t.exp)}</td>
       <td class="r num ${t.net>=0?"pos":"neg"}">${compact(t.net)}</td>
       <td class="r num ${pctCls(m)}">${pctTxt(m)}</td>
@@ -337,7 +354,7 @@ function vehicleTable(list){
       <td class="r num">${pk!=null?NF.format(Math.round(pk)):"—"}</td>
       <td class="r num">${expct?`<span class="${gap>=0?"pos":"neg"}">${gap>=0?"+":""}${compact(gap)}</span>`:'<span class="muted">—</span>'}</td></tr>`;
   }).join("");
-  return `<div class="tbl-wrap"><table><thead><tr><th>Car</th><th class="r">Earned</th><th class="r">Spent</th><th class="r">Net</th><th class="r">Margin</th><th class="r">Km</th><th class="r">TSh/km</th><th class="r" title="Hesabu collected minus weekly target for the weeks elapsed">vs target</th></tr></thead><tbody>${rows}</tbody></table></div><p class="status-line" style="margin:10px 0 0">Net and margin here are before the loan. TSh/km uses collections that have a GPS distance logged.</p>`;
+  return `<div class="tbl-wrap"><table><thead><tr><th>Vehicle</th><th class="r">Earned</th><th class="r">Spent</th><th class="r">Net</th><th class="r">Margin</th><th class="r">Km</th><th class="r">TSh/km</th><th class="r" title="Hesabu collected minus weekly target for the weeks elapsed">vs target</th></tr></thead><tbody>${rows}</tbody></table></div><p class="status-line" style="margin:10px 0 0">Net and margin here are before the loan. TSh/km uses collections that have a GPS distance logged.</p>`;
 }
 
 function catBars(cats){
@@ -377,18 +394,18 @@ function niceStep(raw){if(raw<=0)return 1;const p=Math.pow(10,Math.floor(Math.lo
 /* ---------- vehicles ---------- */
 function statusChip(s){return s==="active"?'<span class="chip good">On the road</span>':s==="repair"?'<span class="chip warn">In garage</span>':'<span class="chip">Inactive</span>'}
 function viewVehicles(){
-  const head=`<div class="panel-head" style="margin:0"><h2>Vehicles</h2>${S.canWrite?'<button class="btn primary" type="button" data-act="new-vehicle">+ Add vehicle</button>':""}</div>`;
-  if(!S.vehicles.length)return head+`<div class="panel empty"><h2>No vehicles yet</h2><p>Add each car with its plate, purchase price and weekly hesabu target.</p></div>`;
+  const head=`<div class="panel-head" style="margin:0"><h2>Vehicles${S.vehicles.length?` <span class="muted" style="font-size:.85rem;font-weight:500">${esc(countKinds(S.vehicles))}</span>`:""}</h2>${S.canWrite?'<button class="btn primary" type="button" data-act="new-vehicle">+ Add vehicle</button>':""}</div>`;
+  if(!S.vehicles.length)return head+`<div class="panel empty"><h2>No vehicles yet</h2><p>Add each car or motorbike with its plate, purchase price and weekly hesabu target.</p></div>`;
   const list=S.entries.filter(e=>inPeriod(e.date)),c=cfg();
-  return head+`<div class="cards">${[...S.vehicles].sort((a,b)=>(a.plate||"").localeCompare(b.plate||"")).map(v=>{
+  return head+`<div class="cards">${[...S.vehicles].sort((a,b)=>(kindOf(a)==="bike")-(kindOf(b)==="bike")||(a.plate||"").localeCompare(b.plate||"")).map(v=>{
     const t=sums(list.filter(e=>e.vehicleId===v.id)),all=sums(S.entries.filter(e=>e.vehicleId===v.id));
     const last=lastHesabu(v.id);
     return `<article class="card">
-      <div class="card-head"><span class="plate" style="font-size:1.05rem">${esc(v.plate)}</span><span>${v.example?'<span class="chip ex">Example</span> ':""}${statusChip(v.status)}</span></div>
+      <div class="card-head"><span class="plate" style="font-size:1.05rem">${esc(v.plate)}</span><span>${v.example?'<span class="chip ex">Example</span> ':""}${kindChip(v)?kindChip(v)+" ":""}${statusChip(v.status)}</span></div>
       <dl class="kv">
         <dt>Model</dt><dd>${esc([v.model,v.year].filter(Boolean).join(", ")||"—")}</dd>
         <dt>Driver</dt><dd>${v.driverId?esc(dName(v.driverId)):'<span class="neg">None assigned</span>'}</dd>
-        <dt>Weekly target</dt><dd class="num">${tsh(num(v.weeklyTarget)||c.defaultTarget)}</dd>
+        <dt>Weekly target</dt><dd class="num">${tsh(vTarget(v))}</dd>
         <dt>Last hesabu</dt><dd>${last?fmtDate(last)+` <span class="muted">(${daysSince(last)}d ago)</span>`:"—"}</dd>
         <dt>Bought</dt><dd>${v.purchasePrice?`<span class="num">${tsh(v.purchasePrice)}</span>`:"—"}${v.purchaseDate?", "+fmtDate(v.purchaseDate):""}</dd>
       </dl>
@@ -436,15 +453,15 @@ function entryRow(e){
 }
 function filteredEntries(){
   const f=S.filter;
-  return S.entries.filter(e=>inPeriod(e.date)&&(!f.vehicle||e.vehicleId===f.vehicle)&&(!f.type||e.type===f.type)&&(!f.cat||e.category===f.cat)).sort(byDateDesc);
+  return S.entries.filter(e=>inPeriod(e.date)&&(!f.vehicle||(f.vehicle.startsWith("kind:")?(!!vById(e.vehicleId)&&kindOf(vById(e.vehicleId))===f.vehicle.slice(5)):e.vehicleId===f.vehicle))&&(!f.type||e.type===f.type)&&(!f.cat||e.category===f.cat)).sort(byDateDesc);
 }
 function viewEntries(){
-  const f=S.filter,list=filteredEntries(),t=sums(list);
+  const f=S.filter,list=filteredEntries(),t=sums(list),hasBikes=S.vehicles.some(v=>kindOf(v)==="bike");
   const cats=f.type==="income"?INCOME_CATS:f.type==="expense"?EXPENSE_CATS:[...INCOME_CATS,...EXPENSE_CATS];
   return `<div class="panel-head" style="margin:0"><h2>Earnings &amp; expenses</h2><div class="actions">${S.downloads&&list.length?'<button class="btn" type="button" data-act="export">Export CSV</button>':""}${S.canWrite?'<button class="btn primary" type="button" data-act="new-entry" data-type="expense">+ Add entry</button>':""}</div></div>
   <section class="panel">
     <div class="filters" style="margin-bottom:12px">
-      <select id="fVehicle" data-filter="vehicle" aria-label="Filter by vehicle"><option value="">All vehicles</option>${S.vehicles.map(v=>`<option value="${v.id}" ${f.vehicle===v.id?"selected":""}>${esc(v.plate)}</option>`).join("")}</select>
+      <select id="fVehicle" data-filter="vehicle" aria-label="Filter by vehicle"><option value="">All vehicles</option>${hasBikes?`<option value="kind:car" ${f.vehicle==="kind:car"?"selected":""}>All cars</option><option value="kind:bike" ${f.vehicle==="kind:bike"?"selected":""}>All motorbikes</option>`:""}${S.vehicles.map(v=>`<option value="${v.id}" ${f.vehicle===v.id?"selected":""}>${esc(v.plate)}</option>`).join("")}</select>
       <select id="fType" data-filter="type" aria-label="Filter by type"><option value="">Earnings and expenses</option><option value="income" ${f.type==="income"?"selected":""}>Earnings only</option><option value="expense" ${f.type==="expense"?"selected":""}>Expenses only</option></select>
       <select id="fCat" data-filter="cat" aria-label="Filter by category"><option value="">All categories</option>${cats.map(c=>`<option ${f.cat===c?"selected":""}>${esc(c)}</option>`).join("")}</select>
     </div>
@@ -469,7 +486,7 @@ function viewLoan(){
       <dt>Final repayment</dt><dd>${monthLabel(addMonths(c.startMonth,n-1))}</dd>
     </dl>
     <div style="margin-top:14px" class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${paid}" aria-label="Repayments made"><div style="width:${(paid/n*100).toFixed(1)}%"></div></div>
-    <p class="status-line">Cars have earned <span class="num">${tsh(allNet.inc-allNet.exp)}</span> after expenses so far, against <span class="num">${tsh(paid*p)}</span> of repayments due.</p>
+    <p class="status-line">Your vehicles have earned <span class="num">${tsh(allNet.inc-allNet.exp)}</span> after expenses so far, against <span class="num">${tsh(paid*p)}</span> of repayments due.</p>
    </section>
    <section class="panel">
     <div class="panel-head"><h2>Loan and targets</h2></div>
@@ -480,6 +497,8 @@ function viewLoan(){
       <div class="field"><label for="lStart">First repayment month</label><input id="lStart" name="startMonth" type="month" value="${c.startMonth}" ${S.canWrite?"":"disabled"}></div>
       <div class="field"><label for="lBE">Break-even hesabu per car / week</label><input id="lBE" name="breakEven" inputmode="numeric" value="${c.breakEven}" ${S.canWrite?"":"disabled"}><span class="hint">From your business plan: about 219,000</span></div>
       <div class="field"><label for="lTarget">Default weekly target per car</label><input id="lTarget" name="defaultTarget" inputmode="numeric" value="${c.defaultTarget}" ${S.canWrite?"":"disabled"}></div>
+      <div class="field"><label for="lTargetB">Default weekly target per motorbike</label><input id="lTargetB" name="defaultTargetBike" inputmode="numeric" value="${c.defaultTargetBike}" ${S.canWrite?"":"disabled"}></div>
+      <div class="field"><label for="lBEB">Break-even per motorbike / week</label><input id="lBEB" name="breakEvenBike" inputmode="numeric" placeholder="Optional" value="${c.breakEvenBike||""}" ${S.canWrite?"":"disabled"}><span class="hint">Leave blank to compare motorbikes with their target only</span></div>
       ${S.canWrite?`<div class="field full"><button class="btn primary" type="submit">Save loan settings</button></div>`:""}
     </form>
    </section></div>`;
@@ -496,18 +515,19 @@ function renderModal(){
   if(!m){el.innerHTML="";return}
   const c=cfg();
   if(m.kind==="vehicle"){
-    const v=m.id?vById(m.id)||{}:{status:"active",weeklyTarget:c.defaultTarget};
+    const v=m.id?vById(m.id)||{}:{status:"active",kind:"car",weeklyTarget:c.defaultTarget};
     const drivers=S.drivers.filter(d=>d.status!=="inactive");
     el.innerHTML=sheet(m.id?"Edit vehicle":"Add vehicle",`<form id="vehicleForm" novalidate>
       <div class="fields">
-        <div class="field"><label for="vPlate">Plate number</label><input id="vPlate" name="plate" required placeholder="T 123 ABC" value="${esc(v.plate||"")}" autocapitalize="characters"></div>
+        <div class="field"><label for="vPlate">Plate number</label><input id="vPlate" name="plate" required placeholder="${kindOf(v)==="bike"?"MC 123 ABC":"T 123 ABC"}" value="${esc(v.plate||"")}" autocapitalize="characters"></div>
+        <div class="field"><label for="vKind">Type</label><select id="vKind" name="kind">${opt("car","Car",kindOf(v)==="car")}${opt("bike","Motorbike (boda boda)",kindOf(v)==="bike")}</select></div>
         <div class="field"><label for="vStatus">Status</label><select id="vStatus" name="status">${opt("active","On the road",v.status==="active")}${opt("repair","In garage",v.status==="repair")}${opt("inactive","Inactive / sold",v.status==="inactive")}</select></div>
-        <div class="field"><label for="vModel">Make & model</label><input id="vModel" name="model" placeholder="Toyota IST" value="${esc(v.model||"")}"></div>
+        <div class="field"><label for="vModel">Make & model</label><input id="vModel" name="model" placeholder="${kindOf(v)==="bike"?"TVS HLX 150":"Toyota IST"}" value="${esc(v.model||"")}"></div>
         <div class="field"><label for="vYear">Year</label><input id="vYear" name="year" inputmode="numeric" placeholder="2007" value="${esc(v.year||"")}"></div>
         <div class="field"><label for="vPrice">Purchase price (TSh)</label><input id="vPrice" name="purchasePrice" inputmode="numeric" value="${esc(v.purchasePrice||"")}"></div>
         <div class="field"><label for="vDate">Purchase date</label><input id="vDate" name="purchaseDate" type="date" value="${esc(v.purchaseDate||"")}"></div>
-        <div class="field"><label for="vTarget">Weekly hesabu target (TSh)</label><input id="vTarget" name="weeklyTarget" inputmode="numeric" value="${esc(v.weeklyTarget||c.defaultTarget)}"></div>
-        <div class="field"><label for="vDriver">Driver</label><select id="vDriver" name="driverId">${opt("","No driver",!v.driverId)}${drivers.map(d=>{const other=S.vehicles.find(x=>x.driverId===d.id&&x.id!==v.id);return opt(d.id,d.name+(other?` (now on ${other.plate})`:""),v.driverId===d.id)}).join("")}</select><span class="hint">Choosing a driver who is on another car moves them here.</span></div>
+        <div class="field"><label for="vTarget">Weekly hesabu target (TSh)</label><input id="vTarget" name="weeklyTarget" inputmode="numeric" value="${esc(v.weeklyTarget||defTarget(v))}"></div>
+        <div class="field full"><label for="vDriver">Driver</label><select id="vDriver" name="driverId">${opt("","No driver",!v.driverId)}${drivers.map(d=>{const other=S.vehicles.find(x=>x.driverId===d.id&&x.id!==v.id);return opt(d.id,d.name+(other?` (now on ${other.plate})`:""),v.driverId===d.id)}).join("")}</select><span class="hint">Choosing a driver who is on another car moves them here.</span></div>
         <div class="field full"><label for="vNotes">Notes</label><textarea id="vNotes" name="notes" placeholder="Chassis no., insurance policy, tracker ID…">${esc(v.notes||"")}</textarea></div>
       </div>
       ${m.id&&(v.history||[]).length?`<div><div class="eyebrow" style="margin-bottom:6px">Driver history</div><ul class="history">${[...v.history].reverse().map(h=>`<li><span class="num muted">${fmtDate(h.from)}</span> — ${h.driverId?esc(dName(h.driverId)):"No driver"}</li>`).join("")}</ul></div>`:""}
@@ -532,7 +552,7 @@ function renderModal(){
     </form>`);
   } else if(m.kind==="entry"){
     const e=m.id?S.entries.find(x=>x.id===m.id)||{}:{type:m.type||"income",date:todayISO(),vehicleId:m.vehicle||(S.vehicles.length===1?S.vehicles[0].id:"")};
-    if(!m.id&&e.vehicleId){const v=vById(e.vehicleId);e.driverId=v?v.driverId:"";if(e.type==="income"){e.amount=v?(num(v.weeklyTarget)||c.defaultTarget):""}}
+    if(!m.id&&e.vehicleId){const v=vById(e.vehicleId);e.driverId=v?v.driverId:"";if(e.type==="income"){e.amount=v?vTarget(v):""}}
     if(!m.id)e.category=e.type==="income"?"Weekly hesabu":"Repair";
     const type=m.curType||e.type;
     const cats=type==="income"?INCOME_CATS:EXPENSE_CATS;
@@ -595,8 +615,11 @@ document.addEventListener("change",ev=>{
   const t=ev.target;
   if(t.id==="periodMonth"){if(t.value){S.period=t.value;render()}return}
   if(t.dataset&&t.dataset.filter){S.filter[t.dataset.filter]=t.value;if(t.dataset.filter==="type")S.filter.cat="";render();return}
+  if(t.id==="vKind"){const c=cfg(),bike=t.value==="bike",tg=document.getElementById("vTarget"),pl=document.getElementById("vPlate"),md=document.getElementById("vModel");
+    const other=bike?c.defaultTarget:defTarget({kind:"bike"});if(tg&&(!tg.value||num(tg.value)===other))tg.value=defTarget({kind:t.value});
+    if(pl)pl.placeholder=bike?"MC 123 ABC":"T 123 ABC";if(md)md.placeholder=bike?"TVS HLX 150":"Toyota IST";return}
   if(t.id==="eVeh"){const kh=document.getElementById("eKmHint");if(kh)kh.textContent="Read it from the GPS tracking app for this car"+lastKmHint(t.value);const v=vById(t.value);const drv=document.getElementById("eDrv");if(drv)drv.value=v&&v.driverId?v.driverId:"";
-    const amt=document.getElementById("eAmt"),cat=document.getElementById("eCat");if(v&&amt&&!amt.value&&cat&&cat.value==="Weekly hesabu")amt.value=num(v.weeklyTarget)||cfg().defaultTarget}
+    const amt=document.getElementById("eAmt"),cat=document.getElementById("eCat");if(v&&amt&&!amt.value&&cat&&cat.value==="Weekly hesabu")amt.value=vTarget(v)}
 });
 document.addEventListener("keydown",ev=>{if(ev.key==="Escape"&&S.modal)closeModal()});
 window.addEventListener("hashchange",()=>{const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h)&&h!==S.tab){S.tab=h;render()}});
@@ -619,7 +642,7 @@ document.addEventListener("submit",async ev=>{
     const id=S.modal.id||newId("vehicles");const prev=vById(id)||{};
     const changed=(o.driverId||"")!==(prev.driverId||"");
     const history=(prev.history||[]).slice();if(changed)history.push({driverId:o.driverId||"",from:todayISO()});
-    const body=clean({plate:o.plate.toUpperCase(),model:o.model,year:o.year,purchasePrice:num(o.purchasePrice)||0,purchaseDate:o.purchaseDate,weeklyTarget:num(o.weeklyTarget)||cfg().defaultTarget,status:o.status,driverId:o.driverId||"",history,notes:o.notes,example:prev.example||undefined,createdAt:prev.createdAt||Date.now()});
+    const body=clean({plate:o.plate.toUpperCase(),model:o.model,year:o.year,purchasePrice:num(o.purchasePrice)||0,purchaseDate:o.purchaseDate,weeklyTarget:num(o.weeklyTarget)||defTarget({kind:o.kind}),kind:o.kind==="bike"?"bike":"car",status:o.status,driverId:o.driverId||"",history,notes:o.notes,example:prev.example||undefined,createdAt:prev.createdAt||Date.now()});
     if(changed&&o.driverId)await releaseDriver(o.driverId,id);
     if(!(await save("vehicles",id,body))){formError(form,lastWriteError||"The vehicle wasn't saved. Try again.");return}
     closeModal();toast(prev.plate?"Vehicle saved":"Vehicle added");
@@ -650,7 +673,7 @@ document.addEventListener("submit",async ev=>{
   });
   else if(form.id==="loanForm")await go(async()=>{
     const o=formData(form);
-    const body={loanAmount:num(o.loanAmount),rate:num(o.rate)/100,years:Math.max(1,Math.round(num(o.years))),startMonth:o.startMonth||DEFAULTS.startMonth,breakEven:num(o.breakEven),defaultTarget:num(o.defaultTarget)||DEFAULTS.defaultTarget};
+    const body={loanAmount:num(o.loanAmount),rate:num(o.rate)/100,years:Math.max(1,Math.round(num(o.years))),startMonth:o.startMonth||DEFAULTS.startMonth,breakEven:num(o.breakEven),defaultTarget:num(o.defaultTarget)||DEFAULTS.defaultTarget,defaultTargetBike:num(o.defaultTargetBike)||DEFAULTS.defaultTargetBike,breakEvenBike:num(o.breakEvenBike)};
     const row=toRow("settings",body);row.owner_id=S.user.id;
     const {error}=await S.sb.from("settings").upsert(row);
     if(error){handleWriteError(error);return}

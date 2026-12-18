@@ -1,9 +1,9 @@
 # Bolt Fleet Ledger
 
-A small web app for running a Bolt car business in Tanzania: register vehicles and drivers, record the weekly hesabu and every expense (repairs, accidents, traffic fines, service, tyres, insurance, licences), and see profit after the loan repayment.
+A small web app for running a Bolt car and motorbike (boda boda) business in Tanzania: register vehicles and drivers, record the weekly hesabu and every expense (repairs, accidents, traffic fines, service, tyres, insurance, licences), and see profit after the loan repayment.
 
-- **Overview**: earnings, expenses, loan repayment and net profit for any month or all time; hesabu per car against break-even and target; alerts for missed hesabu, cars in the garage, repeated fines and recent accidents; a 12-month chart.
-- **Vehicles**: plate, model, purchase price, status and weekly target, with a history of which driver had each car.
+- **Overview**: earnings, expenses, loan repayment and net profit for any month or all time; hesabu per car and per motorbike against break-even and target; alerts for missed hesabu, cars in the garage, repeated fines and recent accidents; a 12-month chart.
+- **Vehicles**: cars and motorbikes, with plate, model, purchase price, status and weekly target, with a history of which driver had each car.
 - **Drivers**: contact details, licence, NIDA, deposit held, assigned car, hesabu paid, fines and accidents.
 - **Earnings & expenses**: every entry, filterable, with CSV export.
 - **Loan**: monthly repayment, payments made, remaining balance and final payment date.
@@ -47,4 +47,6 @@ This makes the email confirmation link open your site. Then open the site, creat
 ## Notes
 
 - Loan defaults (40,000,000 TZS at 14% over 7 years, from December 2026; break-even 219,000 per car per week; target 350,000) can be changed on the Loan tab.
+- Motorbikes have their own default weekly target (70,000) and an optional break-even, also on the Loan tab.
+- Upgrading an existing database: run `supabase/add_motorbikes.sql` once in the SQL Editor before deploying the motorbike version.
 - Amounts are in Tanzanian shillings.
