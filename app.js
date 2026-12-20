@@ -2,7 +2,7 @@
 "use strict";
 const INCOME_CATS = ["Weekly hesabu","Corporate / private hire","Insurance payout","Other income"];
 const EXPENSE_CATS = ["Service","Repair","Tyres","Accident","Traffic fine","Insurance","TRA / LATRA licence","Tracker","Fuel","Driver advance","Other expense"];
-const DEFAULTS = {loanAmount:40000000, rate:0.14, years:7, startMonth:"2026-12", breakEven:219000, defaultTarget:350000, defaultTargetBike:70000, breakEvenBike:0};
+const DEFAULTS = {loanAmount:40000000, rate:0.14, years:7, startMonth:"2026-12", breakEven:219000, defaultTarget:350000, defaultTargetBike:70000, breakEvenBike:0, loanEnabled:true};
 const TABS = [["overview","Overview"],["vehicles","Vehicles"],["drivers","Drivers"],["entries","Earnings & expenses"],["loan","Loan"]];
 
 const S = {
@@ -18,7 +18,7 @@ const FIELDS = {
   vehicles:{plate:"plate",model:"model",year:"year",purchasePrice:"purchase_price",purchaseDate:"purchase_date",weeklyTarget:"weekly_target",kind:"kind",status:"status",driverId:"driver_id",history:"history",notes:"notes",createdAt:"created_at"},
   drivers:{name:"name",phone:"phone",licenceNo:"licence_no",nida:"nida",deposit:"deposit",startDate:"start_date",status:"status",notes:"notes",createdAt:"created_at"},
   entries:{type:"type",category:"category",amount:"amount",date:"date",vehicleId:"vehicle_id",driverId:"driver_id",note:"note",distanceKm:"distance_km",createdAt:"created_at"},
-  settings:{loanAmount:"loan_amount",rate:"rate",years:"years",startMonth:"start_month",breakEven:"break_even",defaultTarget:"default_target",defaultTargetBike:"default_target_bike",breakEvenBike:"break_even_bike"}
+  settings:{loanAmount:"loan_amount",rate:"rate",years:"years",startMonth:"start_month",breakEven:"break_even",defaultTarget:"default_target",defaultTargetBike:"default_target_bike",breakEvenBike:"break_even_bike",loanEnabled:"loan_enabled"}
 };
 const NUMERIC = new Set(["purchasePrice","weeklyTarget","deposit","amount","loanAmount","rate","years","breakEven","defaultTarget","defaultTargetBike","breakEvenBike","distanceKm"]);
 const NULLABLE = new Set(["driver_id","vehicle_id","purchase_date","start_date","distance_km"]);
@@ -63,7 +63,7 @@ function parseAmount(v){
   if(!/^\d*\.?\d+$/.test(s))return NaN;
   return parseFloat(s)*mult;
 }
-function cfg(){return Object.assign({},DEFAULTS,S.settings||{})}
+function cfg(){const o=Object.assign({},DEFAULTS);const st=S.settings||{};for(const k in st)if(st[k]!==""&&st[k]!=null)o[k]=st[k];return o}
 function monthsBetween(a,b){const[ay,am]=a.split("-").map(Number),[by,bm]=b.split("-").map(Number);return (by-ay)*12+(bm-am)}
 function addMonths(k,n){let[y,m]=k.split("-").map(Number);m+=n;y+=Math.floor((m-1)/12);m=((m-1)%12+12)%12+1;return y+"-"+pad(m)}
 function monthLabel(k,short){const[y,m]=k.split("-").map(Number);return new Date(y,m-1,1).toLocaleDateString("en-GB",short?{month:"short"}:{month:"long",year:"numeric"})}
@@ -80,7 +80,8 @@ function pmt(){const c=cfg(),r=c.rate/12,n=c.years*12;if(!c.loanAmount||!n)retur
 function loanMonthActive(k){const c=cfg();const i=monthsBetween(c.startMonth,k);return i>=0&&i<c.years*12}
 function loanPaidCount(){const c=cfg();const i=monthsBetween(c.startMonth,monthKey(new Date()))+1;return Math.max(0,Math.min(c.years*12,i))}
 function loanBalance(k){const c=cfg(),r=c.rate/12,P=c.loanAmount,p=pmt();if(!r)return Math.max(0,P-p*k);return Math.max(0,P*Math.pow(1+r,k)-p*(Math.pow(1+r,k)-1)/r)}
-function loanForPeriod(){if(S.period!=="all")return loanMonthActive(S.period)?pmt():0;return loanPaidCount()*pmt()}
+function loanOn(){const v=cfg().loanEnabled;return v!==false&&v!=="false"}
+function loanForPeriod(){if(!loanOn())return 0;if(S.period!=="all")return loanMonthActive(S.period)?pmt():0;return loanPaidCount()*pmt()}
 
 function weeksElapsed(){
   const now=new Date(),cur=monthKey(now);
@@ -142,11 +143,28 @@ async function save(col,id,body){
   lastWriteError="";
   if(!S.sb||!S.user){lastWriteError="You're signed out. Sign in again to save.";toast(lastWriteError);return false}
   const row=toRow(col,body);row.id=id;
-  let error;
-  try{({error}=await S.sb.from(col).upsert(row))}catch(e){error=e}
+  const {error,dropped}=await upsertTolerant(col,row);
   if(error){handleWriteError(error);return false}
   applyLocal(col,id,body);
+  if(dropped.length)warnDropped(dropped);
   return true;
+}
+// Safety net: if the website is newer than the database (a column the app sends
+// doesn't exist yet), save the rest instead of failing, and say what was left out.
+async function upsertTolerant(table,row){
+  const dropped=[];
+  for(let i=0;i<6;i++){
+    let error;
+    try{({error}=await S.sb.from(table).upsert(row))}catch(e){error=e}
+    const m=error&&/Could not find the '([^']+)' column/.exec(error.message||"");
+    if(!m||!(m[1] in row)||m[1]==="id"||m[1]==="owner_id")return {error,dropped};
+    delete row[m[1]];dropped.push(m[1]);
+  }
+  return {error:{message:"Too many missing columns"},dropped};
+}
+const COL_LABEL={kind:"vehicle type",loan_enabled:"loan on/off",default_target_bike:"motorbike target",break_even_bike:"motorbike break-even"};
+function warnDropped(cols){
+  toast("Saved, but the "+cols.map(c=>COL_LABEL[c]||c).join(" and ")+" couldn't be stored yet: the database needs its upgrade script from the supabase folder.");
 }
 async function remove(col,id){
   if(!S.sb)return false;
@@ -250,9 +268,9 @@ function viewOverview(){
   let out=`<section class="kpis" aria-label="Summary for ${esc(periodName())}">
     <div class="kpi"><div class="eyebrow">Earnings</div><div class="v pos">${tsh(t.inc)}</div><div class="s">Hesabu ${tsh(t.hes)}</div></div>
     <div class="kpi"><div class="eyebrow">Expenses</div><div class="v neg">${tsh(t.exp)}</div><div class="s">${list.filter(e=>e.type==="expense").length} entries</div></div>
-    <div class="kpi"><div class="eyebrow">Loan repayment</div><div class="v">${tsh(loan)}</div><div class="s">${S.period==="all"?loanPaidCount()+" months due so far":(loan?"Due this month":"Outside loan schedule")}</div></div>
-    <div class="kpi net"><div class="eyebrow">Net profit</div><div class="v">${tsh(net)}</div><div class="s">${esc(periodName())}, after loan</div></div>
-    <div class="kpi"><div class="eyebrow">Profit margin</div><div class="v ${pctCls(netMargin)}">${pctTxt(netMargin)}</div><div class="s">After loan. Before loan: <span class="${pctCls(opMargin)}">${pctTxt(opMargin)}</span></div></div>
+    <div class="kpi"><div class="eyebrow">Loan repayment</div>${loanOn()?`<div class="v">${tsh(loan)}</div><div class="s">${S.period==="all"?loanPaidCount()+" months due so far":(loan?"Due this month":"Outside loan schedule")}</div>`:`<div class="v muted">Off</div><div class="s">Not counted. <button class="btn small ghost" type="button" data-act="tab" data-tab="loan" style="padding:0 4px">Change</button></div>`}</div>
+    <div class="kpi net"><div class="eyebrow">Net profit</div><div class="v">${tsh(net)}</div><div class="s">${esc(periodName())}, ${loanOn()?"after loan":"no loan counted"}</div></div>
+    <div class="kpi"><div class="eyebrow">Profit margin</div><div class="v ${pctCls(netMargin)}">${pctTxt(netMargin)}</div><div class="s">${loanOn()?`After loan. Before loan: <span class="${pctCls(opMargin)}">${pctTxt(opMargin)}</span>`:"No loan counted"}</div></div>
     <div class="kpi"><div class="eyebrow">Distance covered</div><div class="v">${kmTxt(t.km)}</div><div class="s">${pk!=null?`${tsh(pk)} earned per km${costKm!=null?` · ${tsh(costKm)} cost per km`:""}`:"Add km from the GPS app when you record hesabu"}</div></div>
   </section>`;
 
@@ -270,7 +288,7 @@ function viewOverview(){
   out+=`<section class="grid2"><div class="panel"><div class="panel-head"><h2>Top drivers</h2><span class="muted">${esc(periodName())}</span></div>${topDrivers(list)}</div>
     <div class="panel"><div class="panel-head"><h2>Where the money went</h2><span class="muted">${esc(periodName())}</span></div>${catBars(t.cats)}</div></section>`;
 
-  out+=`<section class="panel"><div class="panel-head"><h2>Last 12 months</h2><div class="legend"><span><i style="background:var(--good)"></i>Earnings</span><span><i style="background:var(--bad)"></i>Expenses</span><span><i style="background:var(--loan)"></i>Loan</span><span><i style="background:var(--accent);border-radius:50%"></i>Net</span></div></div><div class="chart-wrap">${chartSVG()}</div></section>`;
+  out+=`<section class="panel"><div class="panel-head"><h2>Last 12 months</h2><div class="legend"><span><i style="background:var(--good)"></i>Earnings</span><span><i style="background:var(--bad)"></i>Expenses</span>${loanOn()?'<span><i style="background:var(--loan)"></i>Loan</span>':""}<span><i style="background:var(--accent);border-radius:50%"></i>Net</span></div></div><div class="chart-wrap">${chartSVG()}</div></section>`;
 
   out+=`<section class="panel"><div class="panel-head"><h2>By vehicle</h2><span class="muted">${esc(periodName())}</span></div>${vehicleTable(list)}</section>`;
 
@@ -309,7 +327,7 @@ function gaugeHTML(kind,list,wks,labelled){
   const scale=Math.max(target,be,avg)*1.15||1;
   const pct=x=>Math.min(100,x/scale*100).toFixed(1);
   const low=be?avg<be:avg<target;
-  const verdict=avg>=target?"On or above target.":be&&avg>=be?"Covering costs and loan, below target.":be?`Below break-even: the ${noun}s are not covering running costs and the loan.`:"Below target.";
+  const verdict=avg>=target?"On or above target.":be&&avg>=be?(loanOn()?"Covering costs and loan, below target.":"Covering costs, below target."):be?`Below break-even: the ${noun}s are not covering running costs${loanOn()?" and the loan":""}.`:"Below target.";
   return `<div class="gauge">
     <div class="panel-head" style="margin:0">${labelled?`<h3>${kind==="bike"?"Motorbikes":"Cars"}</h3>`:"<span></span>"}<span class="num">${tsh(avg)}</span></div>
     <div class="gauge-track"><div class="gauge-fill ${low?"low":""}" style="width:${pct(avg)}%"></div>
@@ -367,7 +385,7 @@ function catBars(cats){
 function chartSVG(){
   const end=S.period==="all"?monthKey(new Date()):S.period;
   const months=[];for(let i=11;i>=0;i--)months.push(addMonths(end,-i));
-  const data=months.map(k=>{const t=sums(S.entries.filter(e=>(e.date||"").startsWith(k)));const loan=loanMonthActive(k)&&k<=monthKey(new Date())?pmt():0;return{k,inc:t.inc,exp:t.exp,loan,net:t.inc-t.exp-loan}});
+  const data=months.map(k=>{const t=sums(S.entries.filter(e=>(e.date||"").startsWith(k)));const loan=loanOn()&&loanMonthActive(k)&&k<=monthKey(new Date())?pmt():0;return{k,inc:t.inc,exp:t.exp,loan,net:t.inc-t.exp-loan}});
   let max=Math.max(1,...data.map(d=>Math.max(d.inc,d.exp+d.loan,d.net)));
   let min=Math.min(0,...data.map(d=>d.net));
   const step=niceStep((max-min)/4);max=Math.ceil(max/step)*step;min=Math.floor(min/step)*step;
@@ -475,7 +493,15 @@ function viewLoan(){
   const c=cfg(),p=pmt(),n=c.years*12,paid=loanPaidCount(),bal=loanBalance(paid);
   const totalInt=p*n-c.loanAmount;
   const allNet=sums(S.entries);
-  return `<div class="loan-grid">
+  const on=loanOn();
+  const sw=`<section class="panel" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px">
+    <div><h2>Count a loan</h2><p class="status-line" style="margin:2px 0 0">${on?"Monthly repayments are taken off your profit everywhere in the ledger.":"Off: profit is shown without any loan repayments. Your loan details below are kept."}</p></div>
+    <div class="theme-switch" role="group" aria-label="Count a loan">
+      <button type="button" data-act="loan-switch" data-on="1" aria-pressed="${on}" ${S.canWrite?"":"disabled"}>On</button>
+      <button type="button" data-act="loan-switch" data-on="0" aria-pressed="${!on}" ${S.canWrite?"":"disabled"}>Off</button>
+    </div></section>`;
+  if(!on)return sw+`<div class="loan-grid"><section class="panel"><div class="panel-head"><h2>Loan status</h2></div><p class="muted" style="margin:0">The loan is switched off. Turn it on to see repayments, the remaining balance and the final payment date.</p></section>${loanFormPanel(c)}</div>`;
+  return sw+`<div class="loan-grid">
    <section class="panel">
     <div class="panel-head"><h2>Loan status</h2><span class="muted">as of ${fmtDate(todayISO())}</span></div>
     <dl class="kv" style="font-size:.95rem">
@@ -487,8 +513,10 @@ function viewLoan(){
     </dl>
     <div style="margin-top:14px" class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${paid}" aria-label="Repayments made"><div style="width:${(paid/n*100).toFixed(1)}%"></div></div>
     <p class="status-line">Your vehicles have earned <span class="num">${tsh(allNet.inc-allNet.exp)}</span> after expenses so far, against <span class="num">${tsh(paid*p)}</span> of repayments due.</p>
-   </section>
-   <section class="panel">
+   </section>${loanFormPanel(c)}</div>`;
+}
+function loanFormPanel(c){
+  return `<section class="panel">
     <div class="panel-head"><h2>Loan and targets</h2></div>
     <form id="loanForm" class="fields" novalidate>
       <div class="field"><label for="lAmount">Loan amount (TSh)</label><input id="lAmount" name="loanAmount" inputmode="numeric" value="${c.loanAmount}" ${S.canWrite?"":"disabled"}></div>
@@ -501,7 +529,15 @@ function viewLoan(){
       <div class="field"><label for="lBEB">Break-even per motorbike / week</label><input id="lBEB" name="breakEvenBike" inputmode="numeric" placeholder="Optional" value="${c.breakEvenBike||""}" ${S.canWrite?"":"disabled"}><span class="hint">Leave blank to compare motorbikes with their target only</span></div>
       ${S.canWrite?`<div class="field full"><button class="btn primary" type="submit">Save loan settings</button></div>`:""}
     </form>
-   </section></div>`;
+   </section>`;
+}
+async function saveSettings(body,msg){
+  const row=toRow("settings",body);row.owner_id=S.user.id;
+  const {error,dropped}=await upsertTolerant("settings",row);
+  if(error){handleWriteError(error);return false}
+  S.settings=body;render();
+  if(dropped.length)warnDropped(dropped);else toast(msg);
+  return true;
 }
 
 /* ---------- modals ---------- */
@@ -582,6 +618,10 @@ document.addEventListener("click",async ev=>{
   const act=b.dataset.act;
   if(act==="overlay"&&ev.target!==b)return;
   switch(act){
+    case "loan-switch":{
+      const want=b.dataset.on==="1";if(want===loanOn()||!S.canWrite)break;
+      const c=cfg(),body={loanAmount:c.loanAmount,rate:c.rate,years:c.years,startMonth:c.startMonth,breakEven:c.breakEven,defaultTarget:c.defaultTarget,defaultTargetBike:c.defaultTargetBike,breakEvenBike:c.breakEvenBike,loanEnabled:want};
+      b.disabled=true;await saveSettings(body,want?"Loan switched on":"Loan switched off");break;}
     case "tab":S.tab=b.dataset.tab;try{history.replaceState(null,"","#"+S.tab)}catch(e){location.hash=S.tab}render();window.scrollTo({top:0});break;
     case "period-all":S.period=S.period==="all"?monthKey(new Date()):"all";render();break;
     case "new-entry":if(!S.vehicles.length&&b.dataset.type==="income"){toast("Add a vehicle first.");openModal({kind:"vehicle"});break}openModal({kind:"entry",type:b.dataset.type,vehicle:b.dataset.vehicle||""});break;
@@ -673,11 +713,8 @@ document.addEventListener("submit",async ev=>{
   });
   else if(form.id==="loanForm")await go(async()=>{
     const o=formData(form);
-    const body={loanAmount:num(o.loanAmount),rate:num(o.rate)/100,years:Math.max(1,Math.round(num(o.years))),startMonth:o.startMonth||DEFAULTS.startMonth,breakEven:num(o.breakEven),defaultTarget:num(o.defaultTarget)||DEFAULTS.defaultTarget,defaultTargetBike:num(o.defaultTargetBike)||DEFAULTS.defaultTargetBike,breakEvenBike:num(o.breakEvenBike)};
-    const row=toRow("settings",body);row.owner_id=S.user.id;
-    const {error}=await S.sb.from("settings").upsert(row);
-    if(error){handleWriteError(error);return}
-    S.settings=body;render();toast("Loan settings saved");
+    const body={loanAmount:num(o.loanAmount),rate:num(o.rate)/100,years:Math.max(1,Math.round(num(o.years))),startMonth:o.startMonth||DEFAULTS.startMonth,breakEven:num(o.breakEven),defaultTarget:num(o.defaultTarget)||DEFAULTS.defaultTarget,defaultTargetBike:num(o.defaultTargetBike)||DEFAULTS.defaultTargetBike,breakEvenBike:num(o.breakEvenBike),loanEnabled:loanOn()};
+    await saveSettings(body,"Loan settings saved");
   });
   else if(form.id==="confirmForm")await go(async()=>{
     const a=S.modal.action;

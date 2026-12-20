@@ -60,7 +60,8 @@ create table if not exists public.settings (
   break_even      numeric(14,2) not null default 219000,
   default_target  numeric(14,2) not null default 350000,
   default_target_bike numeric(14,2) not null default 70000,
-  break_even_bike numeric(14,2) not null default 0
+  break_even_bike numeric(14,2) not null default 0,
+  loan_enabled    boolean       not null default true
 );
 
 -- Indexes for owner lookups and foreign keys
