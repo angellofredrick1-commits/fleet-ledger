@@ -2,8 +2,8 @@
 "use strict";
 const INCOME_CATS = ["Weekly hesabu","Corporate / private hire","Insurance payout","Other income"];
 const EXPENSE_CATS = ["Service","Repair","Tyres","Accident","Traffic fine","Insurance","TRA / LATRA licence","Tracker","Fuel","Driver advance","Other expense"];
-const DEFAULTS = {loanAmount:40000000, rate:0.14, years:7, startMonth:"2026-12", breakEven:219000, defaultTarget:350000, defaultTargetBike:70000, breakEvenBike:0, loanEnabled:true};
-const TABS = [["overview","Overview"],["vehicles","Vehicles"],["drivers","Drivers"],["entries","Earnings & expenses"],["loan","Loan"]];
+const DEFAULTS = {loanAmount:40000000, rate:0.14, years:7, startMonth:"2026-12", breakEven:219000, defaultTarget:350000, defaultTargetBike:84000, breakEvenBike:0, loanEnabled:true};
+const TABS = [["overview","Overview"],["vehicles","Vehicles"],["drivers","Drivers"],["entries","Earnings & expenses"],["loan","Loan & targets"]];
 
 const S = {
   vehicles:[], drivers:[], entries:[], settings:null,
@@ -274,12 +274,14 @@ function viewOverview(){
     <div class="kpi"><div class="eyebrow">Distance covered</div><div class="v">${kmTxt(t.km)}</div><div class="s">${pk!=null?`${tsh(pk)} earned per km${costKm!=null?` · ${tsh(costKm)} cost per km`:""}`:"Add km from the GPS app when you record hesabu"}</div></div>
   </section>`;
 
+  out+=weekTrackerHTML();
+
   // hesabu gauges, one per vehicle type
   const kinds=["car","bike"].filter(k=>activeVehicles().some(v=>kindOf(v)===k));
   if(!kinds.length)kinds.push("car");
   out+=`<section class="grid2">
    <div class="panel">
-    <div class="panel-head"><h2>Hesabu per ${kinds.length>1?"vehicle":kinds[0]==="bike"?"motorbike":"car"}, per week</h2></div>
+    <div class="panel-head"><h2>Average hesabu per ${kinds.length>1?"vehicle":kinds[0]==="bike"?"motorbike":"car"}, per week</h2><span class="muted">${esc(periodName())}</span></div>
     <div style="display:grid;gap:18px">${kinds.map(k=>gaugeHTML(k,list,wks,kinds.length>1)).join("")}</div>
    </div>
    <div class="panel"><div class="panel-head"><h2>Needs attention</h2></div>${alertsHTML()}</div>
@@ -337,6 +339,65 @@ function gaugeHTML(kind,list,wks,labelled){
     <p class="status-line" style="margin:0">${wks>0?`Average across ${vs.length} active ${noun}${vs.length===1?"":"s"} over ${wks.toFixed(1)} weeks. ${verdict}`:"No weeks have passed in this period yet."}</p>
   </div>`;
 }
+/* ---------- this week's target ---------- */
+function isoDate(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+function currentWeek(){
+  // Hesabu weeks run Monday to Sunday
+  const now=new Date(),day=(now.getDay()+6)%7;
+  const start=new Date(now.getFullYear(),now.getMonth(),now.getDate()-day);
+  const end=new Date(start.getFullYear(),start.getMonth(),start.getDate()+6);
+  return {start:isoDate(start),end:isoDate(end),daysIn:day+1,daysLeft:6-day,startD:start,endD:end};
+}
+function weekRangeLabel(w){
+  const o={day:"numeric",month:"short"};
+  return "Mon "+w.startD.toLocaleDateString("en-GB",o)+" – Sun "+w.endD.toLocaleDateString("en-GB",o);
+}
+function weekStats(v,w){
+  const got=S.entries.filter(e=>e.vehicleId===v.id&&e.type==="income"&&e.category==="Weekly hesabu"&&e.date>=w.start&&e.date<=w.end).reduce((a,e)=>a+num(e.amount),0);
+  const target=vTarget(v),daily=target/7,expected=Math.min(target,daily*w.daysIn);
+  return {got,target,daily,expected,left:Math.max(0,target-got)};
+}
+function weekChip(st,v){
+  if(v.status==="repair")return '<span class="chip warn">In garage</span>';
+  if(st.got>=st.target)return '<span class="chip good">Target met</span>';
+  if(st.got>=st.expected)return '<span class="chip good">On track</span>';
+  return `<span class="chip bad">Behind ${compact(st.expected-st.got)}</span>`;
+}
+function weekBar(got,target,expected){
+  const scale=Math.max(target,got)||1,p=x=>Math.min(100,x/scale*100).toFixed(1);
+  const cls=got>=target?"":got>=expected?"":" low";
+  return `<div class="wk-track" role="img" aria-label="${tsh(got)} of ${tsh(target)}, ${tsh(expected)} expected by today"><div class="wk-fill${cls}" style="width:${p(got)}%"></div>${expected<target?`<div class="wk-mark" style="left:${p(expected)}%" title="Expected by today: ${tsh(expected)}"></div>`:""}</div>`;
+}
+function weekTrackerHTML(){
+  const w=currentWeek();
+  const vs=S.vehicles.filter(v=>v.status==="active"||v.status==="repair");
+  if(!vs.length)return "";
+  const kinds=["car","bike"].filter(k=>vs.some(v=>kindOf(v)===k));
+  const groups=kinds.map(k=>{
+    const list=vs.filter(v=>kindOf(v)===k).sort((a,b)=>(a.plate||"").localeCompare(b.plate||""));
+    const earning=list.filter(v=>v.status==="active");
+    const stats=list.map(v=>[v,weekStats(v,w)]);
+    const tot=stats.filter(([v])=>v.status==="active").reduce((a,[,s])=>({got:a.got+s.got,target:a.target+s.target,expected:a.expected+s.expected}),{got:0,target:0,expected:0});
+    tot.got+=stats.filter(([v])=>v.status!=="active").reduce((a,[,s])=>a+s.got,0);
+    const each=list.length===1?vTarget(list[0]):null;
+    const perDay=each!=null?each/7:tot.target/7;
+    const left=Math.max(0,tot.target-tot.got);
+    const name=k==="bike"?(list.length===1?"Motorbike":"Motorbikes"):(list.length===1?"Car":"Cars");
+    const status=tot.got>=tot.target?`<span class="pos">Target met.</span>`:tot.got>=tot.expected?`<span class="pos">On track.</span>`:`<span class="neg">Behind by ${tsh(tot.expected-tot.got)}.</span>`;
+    return `<div class="wk-group">
+      <div class="wk-head"><h3>${name}</h3><span class="muted">${each!=null?`${tsh(each)} a week · ${tsh(perDay)} a day`:`${earning.length} on the road · ${tsh(tot.target)} a week`}</span></div>
+      <div class="wk-big"><span class="num">${tsh(tot.got)}</span><span class="muted"> of ${tsh(tot.target)}</span></div>
+      ${weekBar(tot.got,tot.target,tot.expected)}
+      <p class="status-line" style="margin:6px 0 0">${status} ${tsh(tot.expected)} expected by today (day ${w.daysIn} of 7). ${left?`${tsh(left)} to go, ${w.daysLeft} day${w.daysLeft===1?"":"s"} left.`:""}</p>
+      ${list.length>1?`<div class="wk-rows">${stats.map(([v,s])=>`<div class="wk-row"><div class="lbl"><span class="plate">${esc(v.plate)}</span> <span class="muted">${esc(dName(v.driverId))}</span></div>${weekBar(s.got,s.target,s.expected)}<div class="r"><span class="num">${compact(s.got)} / ${compact(s.target)}</span> ${weekChip(s,v)}</div></div>`).join("")}</div>`:`<div style="margin-top:8px">${weekChip(stats[0][1],stats[0][0])} <span class="plate" style="margin-left:4px">${esc(list[0].plate)}</span> <span class="muted">${esc(dName(list[0].driverId))}</span></div>`}
+    </div>`;
+  }).join("");
+  return `<section class="panel">
+    <div class="panel-head"><h2>This week's target</h2><span class="muted">${weekRangeLabel(w)}${S.canWrite?` · <button class="btn small ghost" type="button" data-act="tab" data-tab="loan" style="padding:0 4px">Change targets</button>`:""}</span></div>
+    <div class="wk-grid">${groups}</div>
+    <p class="status-line" style="margin:12px 0 0">Always the current week, whatever period is selected above. The marker shows where hesabu should be by today at an even daily rate.</p>
+  </section>`;
+}
 function byDateDesc(a,b){return (b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0)}
 
 function alertsHTML(){
@@ -353,7 +414,7 @@ function alertsHTML(){
   for(const e of S.entries)if(e.category==="Traffic fine"&&daysSince(e.date)<=30&&e.driverId)fines[e.driverId]=(fines[e.driverId]||0)+1;
   for(const id in fines)if(fines[id]>=2)items.push(["warn",`<b>${esc(dName(id))}</b> has ${fines[id]} traffic fines in the last 30 days.`]);
   for(const e of S.entries)if(e.category==="Accident"&&daysSince(e.date)<=14)items.push(["bad",`Accident on <b>${esc(vName(e.vehicleId))}</b>, ${fmtDate(e.date)}: ${tsh(e.amount)}. Check whether to claim on insurance.`]);
-  if(!items.length)return `<p class="muted">All cars are paying and nothing is overdue.</p>`;
+  if(!items.length)return `<p class="muted">All vehicles are paying and nothing is overdue.</p>`;
   return `<div class="alerts">${items.slice(0,6).map(([k,t])=>`<div class="alert ${k==="bad"?"bad":""}"><p>${t}</p></div>`).join("")}</div>`;
 }
 
@@ -516,18 +577,29 @@ function viewLoan(){
    </section>${loanFormPanel(c)}</div>`;
 }
 function loanFormPanel(c){
+  const dis=S.canWrite?"":"disabled";
   return `<section class="panel">
-    <div class="panel-head"><h2>Loan and targets</h2></div>
-    <form id="loanForm" class="fields" novalidate>
-      <div class="field"><label for="lAmount">Loan amount (TSh)</label><input id="lAmount" name="loanAmount" inputmode="numeric" value="${c.loanAmount}" ${S.canWrite?"":"disabled"}></div>
-      <div class="field"><label for="lRate">Interest rate (% per year)</label><input id="lRate" name="rate" inputmode="decimal" value="${+(c.rate*100).toFixed(3)}" ${S.canWrite?"":"disabled"}></div>
-      <div class="field"><label for="lYears">Term (years)</label><input id="lYears" name="years" inputmode="numeric" value="${c.years}" ${S.canWrite?"":"disabled"}></div>
-      <div class="field"><label for="lStart">First repayment month</label><input id="lStart" name="startMonth" type="month" value="${c.startMonth}" ${S.canWrite?"":"disabled"}></div>
-      <div class="field"><label for="lBE">Break-even hesabu per car / week</label><input id="lBE" name="breakEven" inputmode="numeric" value="${c.breakEven}" ${S.canWrite?"":"disabled"}><span class="hint">From your business plan: about 219,000</span></div>
-      <div class="field"><label for="lTarget">Default weekly target per car</label><input id="lTarget" name="defaultTarget" inputmode="numeric" value="${c.defaultTarget}" ${S.canWrite?"":"disabled"}></div>
-      <div class="field"><label for="lTargetB">Default weekly target per motorbike</label><input id="lTargetB" name="defaultTargetBike" inputmode="numeric" value="${c.defaultTargetBike}" ${S.canWrite?"":"disabled"}></div>
-      <div class="field"><label for="lBEB">Break-even per motorbike / week</label><input id="lBEB" name="breakEvenBike" inputmode="numeric" placeholder="Optional" value="${c.breakEvenBike||""}" ${S.canWrite?"":"disabled"}><span class="hint">Leave blank to compare motorbikes with their target only</span></div>
-      ${S.canWrite?`<div class="field full"><button class="btn primary" type="submit">Save loan settings</button></div>`:""}
+    <form id="loanForm" novalidate style="display:grid;gap:18px">
+     <div>
+      <div class="panel-head"><h2>Weekly targets</h2></div>
+      <div class="fields">
+        <div class="field"><label for="lTarget">Weekly target per car (TSh)</label><input id="lTarget" name="defaultTarget" inputmode="numeric" data-daily="lTargetHint" value="${c.defaultTarget}" ${dis}><span class="hint" id="lTargetHint">${tsh(c.defaultTarget/7)} a day</span></div>
+        <div class="field"><label for="lTargetB">Weekly target per motorbike (TSh)</label><input id="lTargetB" name="defaultTargetBike" inputmode="numeric" data-daily="lTargetBHint" value="${c.defaultTargetBike}" ${dis}><span class="hint" id="lTargetBHint">${tsh(c.defaultTargetBike/7)} a day</span></div>
+        <div class="field"><label for="lBE">Break-even per car / week</label><input id="lBE" name="breakEven" inputmode="numeric" value="${c.breakEven}" ${dis}><span class="hint">From your business plan: about 219,000</span></div>
+        <div class="field"><label for="lBEB">Break-even per motorbike / week</label><input id="lBEB" name="breakEvenBike" inputmode="numeric" placeholder="Optional" value="${c.breakEvenBike||""}" ${dis}><span class="hint">Leave blank to compare motorbikes with their target only</span></div>
+        <p class="status-line field full" style="margin:0">Changing a target also updates every car or motorbike that was on the old target. Vehicles you gave their own target (in Vehicles → Edit) keep it.</p>
+      </div>
+     </div>
+     <div>
+      <div class="panel-head"><h2>Loan</h2></div>
+      <div class="fields">
+        <div class="field"><label for="lAmount">Loan amount (TSh)</label><input id="lAmount" name="loanAmount" inputmode="numeric" value="${c.loanAmount}" ${dis}></div>
+        <div class="field"><label for="lRate">Interest rate (% per year)</label><input id="lRate" name="rate" inputmode="decimal" value="${+(c.rate*100).toFixed(3)}" ${dis}></div>
+        <div class="field"><label for="lYears">Term (years)</label><input id="lYears" name="years" inputmode="numeric" value="${c.years}" ${dis}></div>
+        <div class="field"><label for="lStart">First repayment month</label><input id="lStart" name="startMonth" type="month" value="${c.startMonth}" ${dis}></div>
+      </div>
+     </div>
+     ${S.canWrite?`<div><button class="btn primary" type="submit">Save settings</button></div>`:""}
     </form>
    </section>`;
 }
@@ -562,7 +634,7 @@ function renderModal(){
         <div class="field"><label for="vYear">Year</label><input id="vYear" name="year" inputmode="numeric" placeholder="2007" value="${esc(v.year||"")}"></div>
         <div class="field"><label for="vPrice">Purchase price (TSh)</label><input id="vPrice" name="purchasePrice" inputmode="numeric" value="${esc(v.purchasePrice||"")}"></div>
         <div class="field"><label for="vDate">Purchase date</label><input id="vDate" name="purchaseDate" type="date" value="${esc(v.purchaseDate||"")}"></div>
-        <div class="field"><label for="vTarget">Weekly hesabu target (TSh)</label><input id="vTarget" name="weeklyTarget" inputmode="numeric" value="${esc(v.weeklyTarget||defTarget(v))}"></div>
+        <div class="field"><label for="vTarget">Weekly hesabu target (TSh)</label><input id="vTarget" name="weeklyTarget" inputmode="numeric" data-daily="vTargetHint" value="${esc(v.weeklyTarget||defTarget(v))}"><span class="hint" id="vTargetHint">${tsh(num(v.weeklyTarget||defTarget(v))/7)} a day</span></div>
         <div class="field full"><label for="vDriver">Driver</label><select id="vDriver" name="driverId">${opt("","No driver",!v.driverId)}${drivers.map(d=>{const other=S.vehicles.find(x=>x.driverId===d.id&&x.id!==v.id);return opt(d.id,d.name+(other?` (now on ${other.plate})`:""),v.driverId===d.id)}).join("")}</select><span class="hint">Choosing a driver who is on another car moves them here.</span></div>
         <div class="field full"><label for="vNotes">Notes</label><textarea id="vNotes" name="notes" placeholder="Chassis no., insurance policy, tracker ID…">${esc(v.notes||"")}</textarea></div>
       </div>
@@ -651,6 +723,10 @@ document.addEventListener("click",async ev=>{
     case "export":exportCSV();break;
   }
 });
+document.addEventListener("input",ev=>{
+  const t=ev.target,h=t.dataset&&t.dataset.daily&&document.getElementById(t.dataset.daily);
+  if(h)h.textContent=num(t.value)?tsh(num(t.value)/7)+" a day":"";
+});
 document.addEventListener("change",ev=>{
   const t=ev.target;
   if(t.id==="periodMonth"){if(t.value){S.period=t.value;render()}return}
@@ -714,7 +790,15 @@ document.addEventListener("submit",async ev=>{
   else if(form.id==="loanForm")await go(async()=>{
     const o=formData(form);
     const body={loanAmount:num(o.loanAmount),rate:num(o.rate)/100,years:Math.max(1,Math.round(num(o.years))),startMonth:o.startMonth||DEFAULTS.startMonth,breakEven:num(o.breakEven),defaultTarget:num(o.defaultTarget)||DEFAULTS.defaultTarget,defaultTargetBike:num(o.defaultTargetBike)||DEFAULTS.defaultTargetBike,breakEvenBike:num(o.breakEvenBike),loanEnabled:loanOn()};
-    await saveSettings(body,"Loan settings saved");
+    const old=cfg();
+    if(!(await saveSettings(body,"Settings saved")))return;
+    // vehicles that were on the old default move to the new one
+    let moved=0;
+    for(const v of S.vehicles.slice()){
+      const k=kindOf(v),was=k==="bike"?num(old.defaultTargetBike):num(old.defaultTarget),now=k==="bike"?body.defaultTargetBike:body.defaultTarget;
+      if(was!==now&&num(v.weeklyTarget)===was){const b=clean(Object.assign({},v,{weeklyTarget:now}));delete b.id;if(await save("vehicles",v.id,b))moved++}
+    }
+    if(moved)toast(`Settings saved. ${moved} vehicle${moved===1?"":"s"} moved to the new target.`);
   });
   else if(form.id==="confirmForm")await go(async()=>{
     const a=S.modal.action;
