@@ -15,13 +15,13 @@ const S = {
 
 /* ---------- Supabase field mapping (app uses camelCase, database uses snake_case) ---------- */
 const FIELDS = {
-  vehicles:{plate:"plate",model:"model",year:"year",purchasePrice:"purchase_price",purchaseDate:"purchase_date",weeklyTarget:"weekly_target",kind:"kind",status:"status",driverId:"driver_id",history:"history",notes:"notes",createdAt:"created_at"},
+  vehicles:{plate:"plate",model:"model",year:"year",purchasePrice:"purchase_price",purchaseDate:"purchase_date",weeklyTarget:"weekly_target",kind:"kind",goalStart:"goal_start",goalMonths:"goal_months",goalWeekly:"goal_weekly",status:"status",driverId:"driver_id",history:"history",notes:"notes",createdAt:"created_at"},
   drivers:{name:"name",phone:"phone",licenceNo:"licence_no",nida:"nida",deposit:"deposit",startDate:"start_date",status:"status",notes:"notes",createdAt:"created_at"},
   entries:{type:"type",category:"category",amount:"amount",date:"date",vehicleId:"vehicle_id",driverId:"driver_id",note:"note",distanceKm:"distance_km",createdAt:"created_at"},
   settings:{loanAmount:"loan_amount",rate:"rate",years:"years",startMonth:"start_month",breakEven:"break_even",defaultTarget:"default_target",defaultTargetBike:"default_target_bike",breakEvenBike:"break_even_bike",loanEnabled:"loan_enabled"}
 };
-const NUMERIC = new Set(["purchasePrice","weeklyTarget","deposit","amount","loanAmount","rate","years","breakEven","defaultTarget","defaultTargetBike","breakEvenBike","distanceKm"]);
-const NULLABLE = new Set(["driver_id","vehicle_id","purchase_date","start_date","distance_km"]);
+const NUMERIC = new Set(["purchasePrice","weeklyTarget","deposit","amount","loanAmount","rate","years","breakEven","defaultTarget","defaultTargetBike","breakEvenBike","distanceKm","goalMonths","goalWeekly"]);
+const NULLABLE = new Set(["driver_id","vehicle_id","purchase_date","start_date","distance_km","goal_start","goal_months","goal_weekly"]);
 function toRow(table,obj){
   const map=FIELDS[table],row={};
   for(const k in map){
@@ -275,6 +275,7 @@ function viewOverview(){
   </section>`;
 
   out+=weekTrackerHTML();
+  out+=goalsHTML();
 
   // hesabu gauges, one per vehicle type
   const kinds=["car","bike"].filter(k=>activeVehicles().some(v=>kindOf(v)===k));
@@ -398,6 +399,70 @@ function weekTrackerHTML(){
     <p class="status-line" style="margin:12px 0 0">Always the current week, whatever period is selected above. The marker shows where hesabu should be by today at an even daily rate.</p>
   </section>`;
 }
+/* ---------- work-to-own goals ---------- */
+// A driver pays a fixed amount every week for a number of months, then owns the vehicle.
+function dayNum(iso){const[y,m,d]=iso.split("-").map(Number);return Date.UTC(y,m-1,d)/864e5}
+function goalPlan(start,months,weekly){
+  months=Math.round(num(months));weekly=num(weekly);
+  if(!start||!/^\d{4}-\d{2}-\d{2}$/.test(start)||months<1||weekly<=0)return null;
+  const[y,m,d]=start.split("-").map(Number);
+  const endEx=new Date(Date.UTC(y,m-1+months,d)),days=Math.round(endEx/864e5-dayNum(start));
+  const weeks=Math.ceil(days/7),end=new Date(endEx.getTime()-864e5);
+  const endISO=end.getUTCFullYear()+"-"+pad(end.getUTCMonth()+1)+"-"+pad(end.getUTCDate());
+  return {start,months,weekly,days,weeks,total:weeks*weekly,end:endISO};
+}
+function goalOf(v){
+  const p=v&&goalPlan(v.goalStart,v.goalMonths,v.goalWeekly||vTarget(v));
+  if(!p)return null;
+  const elapsed=Math.max(0,Math.min(p.days,dayNum(todayISO())-dayNum(p.start)+1));
+  const got=S.entries.filter(e=>e.vehicleId===v.id&&e.type==="income"&&e.category==="Weekly hesabu"&&e.date>=p.start).reduce((a,e)=>a+num(e.amount),0);
+  const expected=Math.min(p.total,p.weekly/7*elapsed);
+  const weekNo=Math.max(1,Math.min(p.weeks,Math.floor(Math.max(0,elapsed-1)/7)+1));
+  const left=Math.max(0,p.total-got);
+  let finish=null;
+  if(left>0&&elapsed>=28&&got>0){const pace=got/elapsed,dd=new Date();dd.setDate(dd.getDate()+Math.ceil(left/pace));finish=dd}
+  return Object.assign(p,{elapsed,got,expected,weekNo,left,finish,started:elapsed>0,done:got>=p.total});
+}
+function goalStatus(g){
+  if(g.done)return ["good","Paid off"];
+  if(!g.started)return ["","Starts "+fmtDate(g.start)];
+  const gap=g.got-g.expected;
+  if(Math.abs(gap)<g.weekly/7)return ["good","On track"];
+  return gap>0?["good","Ahead "+compact(gap)]:["bad","Behind "+compact(-gap)];
+}
+function goalsHTML(){
+  const list=S.vehicles.map(v=>[v,goalOf(v)]).filter(x=>x[1]).sort((a,b)=>(a[0].plate||"").localeCompare(b[0].plate||""));
+  if(!list.length)return "";
+  return `<section class="panel">
+    <div class="panel-head"><h2>Work-to-own goals</h2><span class="muted">${list.length} vehicle${list.length===1?"":"s"} being bought by their driver</span></div>
+    <div class="goals">${list.map(([v,g])=>{
+      const [cls,label]=goalStatus(g),pct=Math.min(100,g.got/g.total*100);
+      const driver=v.driverId?dName(v.driverId):"no driver";
+      const p=x=>Math.min(100,x/g.total*100).toFixed(2);
+      const line=g.done?`Goal reached. The vehicle is ready to hand over to ${esc(driver)}.`
+        :!g.started?`First payment due from ${fmtDate(g.start)}.`
+        :`${g.got>=g.expected?"":`<span class="neg">${tsh(g.expected-g.got)} behind.</span> `}${tsh(g.expected)} expected by today. ${tsh(g.left)} to go.${g.finish?` At the current pace it finishes around ${g.finish.toLocaleDateString("en-GB",{month:"short",year:"numeric"})}.`:""}`;
+      return `<article class="goal">
+        <div class="wk-head"><span><span class="plate">${esc(v.plate)}</span> <span class="muted">${esc(driver)}</span></span><span class="chip ${cls}">${esc(label)}</span></div>
+        <div class="wk-big"><span class="num">${tsh(g.got)}</span><span class="muted"> of ${tsh(g.total)}</span> <span class="num muted" style="font-size:.85rem">${pct.toFixed(pct<10?1:0)}%</span></div>
+        <div class="wk-track" role="img" aria-label="${tsh(g.got)} of ${tsh(g.total)} paid"><div class="wk-fill${!g.done&&g.got<g.expected-g.weekly/7?" low":""}" style="width:${p(g.got)}%"></div>${g.started&&!g.done?`<div class="wk-mark" style="left:${p(g.expected)}%" title="Expected by today: ${tsh(g.expected)}"></div>`:""}</div>
+        <dl class="kv goal-kv">
+          <dt>Week</dt><dd>${g.started?`${g.weekNo} of ${g.weeks}`:`0 of ${g.weeks}`}</dd>
+          <dt>Weekly payment</dt><dd class="num">${tsh(g.weekly)} <span class="muted">(${tsh(g.weekly/7)} a day)</span></dd>
+          <dt>Period</dt><dd>${fmtDate(g.start)} – ${fmtDate(g.end)} <span class="muted">(${g.months} months)</span></dd>
+        </dl>
+        <p class="status-line" style="margin:0">${line}</p>
+      </article>`}).join("")}</div>
+  </section>`;
+}
+function goalSummaryText(start,months,weekly){
+  const p=goalPlan(start,months,weekly);
+  return p?`${p.weeks} weeks × ${tsh(p.weekly)} = <b>${tsh(p.total)}</b>. Last week ends ${fmtDate(p.end)}.`:"Enter a start date, length and weekly amount.";
+}
+function updGoalSum(){
+  const f=document.getElementById("vehicleForm"),out=document.getElementById("vGoalSum");
+  if(f&&out)out.innerHTML=goalSummaryText(f.elements.goalStart.value,f.elements.goalMonths.value,f.elements.goalWeekly.value||f.elements.weeklyTarget.value);
+}
 function byDateDesc(a,b){return (b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0)}
 
 function alertsHTML(){
@@ -485,6 +550,7 @@ function viewVehicles(){
         <dt>Model</dt><dd>${esc([v.model,v.year].filter(Boolean).join(", ")||"—")}</dd>
         <dt>Driver</dt><dd>${v.driverId?esc(dName(v.driverId)):'<span class="neg">None assigned</span>'}</dd>
         <dt>Weekly target</dt><dd class="num">${tsh(vTarget(v))}</dd>
+        ${(g=>g?`<dt>Work-to-own</dt><dd>${g.done?'<span class="pos">Paid off</span>':`<span class="num">${(g.got/g.total*100).toFixed(1)}%</span> <span class="muted">· week ${g.started?g.weekNo:0} of ${g.weeks}</span>`}</dd>`:"")(goalOf(v))}
         <dt>Last hesabu</dt><dd>${last?fmtDate(last)+` <span class="muted">(${daysSince(last)}d ago)</span>`:"—"}</dd>
         <dt>Bought</dt><dd>${v.purchasePrice?`<span class="num">${tsh(v.purchasePrice)}</span>`:"—"}${v.purchaseDate?", "+fmtDate(v.purchaseDate):""}</dd>
       </dl>
@@ -636,6 +702,11 @@ function renderModal(){
         <div class="field"><label for="vDate">Purchase date</label><input id="vDate" name="purchaseDate" type="date" value="${esc(v.purchaseDate||"")}"></div>
         <div class="field"><label for="vTarget">Weekly hesabu target (TSh)</label><input id="vTarget" name="weeklyTarget" inputmode="numeric" data-daily="vTargetHint" value="${esc(v.weeklyTarget||defTarget(v))}"><span class="hint" id="vTargetHint">${tsh(num(v.weeklyTarget||defTarget(v))/7)} a day</span></div>
         <div class="field full"><label for="vDriver">Driver</label><select id="vDriver" name="driverId">${opt("","No driver",!v.driverId)}${drivers.map(d=>{const other=S.vehicles.find(x=>x.driverId===d.id&&x.id!==v.id);return opt(d.id,d.name+(other?` (now on ${other.plate})`:""),v.driverId===d.id)}).join("")}</select><span class="hint">Choosing a driver who is on another car moves them here.</span></div>
+        <div class="field full goal-toggle"><label class="check"><input type="checkbox" id="vGoalOn" name="goalOn" ${v.goalStart?"checked":""}><span>Work-to-own goal <span class="muted" style="font-weight:400">(the driver pays weekly for a set time, then owns it)</span></span></label></div>
+        <div class="field goalf" ${v.goalStart?"":"hidden"}><label for="vGoalStart">Goal start date</label><input id="vGoalStart" name="goalStart" type="date" value="${esc(v.goalStart||todayISO())}"></div>
+        <div class="field goalf" ${v.goalStart?"":"hidden"}><label for="vGoalMonths">Length (months)</label><input id="vGoalMonths" name="goalMonths" inputmode="numeric" value="${esc(v.goalMonths||16)}"></div>
+        <div class="field goalf" ${v.goalStart?"":"hidden"}><label for="vGoalWeekly">Weekly payment (TSh)</label><input id="vGoalWeekly" name="goalWeekly" inputmode="numeric" value="${esc(v.goalWeekly||vTarget(v))}"></div>
+        <div class="field goalf" ${v.goalStart?"":"hidden"}><span class="eyebrow" style="font-size:.72rem">Total goal</span><span class="hint" id="vGoalSum" style="font-size:.88rem;color:var(--ink)">${goalSummaryText(v.goalStart||todayISO(),v.goalMonths||16,v.goalWeekly||vTarget(v))}</span></div>
         <div class="field full"><label for="vNotes">Notes</label><textarea id="vNotes" name="notes" placeholder="Chassis no., insurance policy, tracker ID…">${esc(v.notes||"")}</textarea></div>
       </div>
       ${m.id&&(v.history||[]).length?`<div><div class="eyebrow" style="margin-bottom:6px">Driver history</div><ul class="history">${[...v.history].reverse().map(h=>`<li><span class="num muted">${fmtDate(h.from)}</span> — ${h.driverId?esc(dName(h.driverId)):"No driver"}</li>`).join("")}</ul></div>`:""}
@@ -724,6 +795,7 @@ document.addEventListener("click",async ev=>{
   }
 });
 document.addEventListener("input",ev=>{
+  if(/^v(GoalStart|GoalMonths|GoalWeekly|Target)$/.test(ev.target.id))updGoalSum();
   const t=ev.target,h=t.dataset&&t.dataset.daily&&document.getElementById(t.dataset.daily);
   if(h)h.textContent=num(t.value)?tsh(num(t.value)/7)+" a day":"";
 });
@@ -731,6 +803,8 @@ document.addEventListener("change",ev=>{
   const t=ev.target;
   if(t.id==="periodMonth"){if(t.value){S.period=t.value;render()}return}
   if(t.dataset&&t.dataset.filter){S.filter[t.dataset.filter]=t.value;if(t.dataset.filter==="type")S.filter.cat="";render();return}
+  if(t.id==="vGoalOn"){document.querySelectorAll("#vehicleForm .goalf").forEach(e=>e.hidden=!t.checked);updGoalSum();return}
+  if(/^v(Goal|Target)/.test(t.id))updGoalSum();
   if(t.id==="vKind"){const c=cfg(),bike=t.value==="bike",tg=document.getElementById("vTarget"),pl=document.getElementById("vPlate"),md=document.getElementById("vModel");
     const other=bike?c.defaultTarget:defTarget({kind:"bike"});if(tg&&(!tg.value||num(tg.value)===other))tg.value=defTarget({kind:t.value});
     if(pl)pl.placeholder=bike?"MC 123 ABC":"T 123 ABC";if(md)md.placeholder=bike?"TVS HLX 150":"Toyota IST";return}
@@ -758,7 +832,7 @@ document.addEventListener("submit",async ev=>{
     const id=S.modal.id||newId("vehicles");const prev=vById(id)||{};
     const changed=(o.driverId||"")!==(prev.driverId||"");
     const history=(prev.history||[]).slice();if(changed)history.push({driverId:o.driverId||"",from:todayISO()});
-    const body=clean({plate:o.plate.toUpperCase(),model:o.model,year:o.year,purchasePrice:num(o.purchasePrice)||0,purchaseDate:o.purchaseDate,weeklyTarget:num(o.weeklyTarget)||defTarget({kind:o.kind}),kind:o.kind==="bike"?"bike":"car",status:o.status,driverId:o.driverId||"",history,notes:o.notes,example:prev.example||undefined,createdAt:prev.createdAt||Date.now()});
+    const body=clean({plate:o.plate.toUpperCase(),model:o.model,year:o.year,purchasePrice:num(o.purchasePrice)||0,purchaseDate:o.purchaseDate,weeklyTarget:num(o.weeklyTarget)||defTarget({kind:o.kind}),kind:o.kind==="bike"?"bike":"car",goalStart:o.goalOn?(o.goalStart||todayISO()):"",goalMonths:o.goalOn?(Math.round(num(o.goalMonths))||16):"",goalWeekly:o.goalOn?(num(o.goalWeekly)||num(o.weeklyTarget)||defTarget({kind:o.kind})):"",status:o.status,driverId:o.driverId||"",history,notes:o.notes,example:prev.example||undefined,createdAt:prev.createdAt||Date.now()});
     if(changed&&o.driverId)await releaseDriver(o.driverId,id);
     if(!(await save("vehicles",id,body))){formError(form,lastWriteError||"The vehicle wasn't saved. Try again.");return}
     closeModal();toast(prev.plate?"Vehicle saved":"Vehicle added");
