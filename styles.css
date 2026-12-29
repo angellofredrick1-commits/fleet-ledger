@@ -91,6 +91,15 @@ main{padding-block:20px 60px;display:grid;gap:20px}
 .gauge-labels{height:16px}
 .gauge .panel-head+.gauge-track{margin-top:16px}
 
+/* work-to-own goals */
+.goals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.goal{display:grid;gap:8px;align-content:start;border:1px solid var(--line);border-radius:var(--r);padding:14px;min-width:0}
+.goal .wk-big{margin:0}
+.goal-kv{margin:4px 0 0;font-size:.86rem}
+.check{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)!important;cursor:pointer}
+.field .check{display:flex;align-items:flex-start;gap:10px;font-size:.92rem}
+.field .check input{flex:none;width:18px;height:18px;padding:0;margin:2px 0 0;accent-color:var(--accent)}
+
 /* this week's target */
 .wk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:22px}
 .wk-group{min-width:0}
@@ -238,3 +247,5 @@ code{font-family:var(--f-num);font-size:.9em;background:var(--surface-2);padding
 /* form errors */
 .form-error{margin:0;padding:10px 12px;border-radius:8px;background:var(--bad-bg);color:var(--bad);border-left:4px solid var(--bad);font-weight:600}
 .field [aria-invalid="true"]{border-color:var(--bad);outline:2px solid var(--bad);outline-offset:0}
+
+[hidden]{display:none!important}

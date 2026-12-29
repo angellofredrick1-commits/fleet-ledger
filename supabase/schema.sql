@@ -26,6 +26,9 @@ create table if not exists public.vehicles (
   purchase_date   date,
   weekly_target   numeric(14,2) not null default 350000,
   kind            text not null default 'car' check (kind in ('car','bike')),
+  goal_start      date,          -- work-to-own: first week of the driver's payments
+  goal_months     integer check (goal_months between 1 and 120),
+  goal_weekly     numeric(14,2), -- weekly payment towards the goal
   status          text not null default 'active' check (status in ('active','repair','inactive')),
   driver_id       uuid references public.drivers (id) on delete set null,
   history         jsonb not null default '[]'::jsonb,

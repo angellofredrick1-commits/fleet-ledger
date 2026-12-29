@@ -48,7 +48,8 @@ This makes the email confirmation link open your site. Then open the site, creat
 
 - Loan defaults (40,000,000 TZS at 14% over 7 years, from December 2026; break-even 219,000 per car per week; target 350,000) can be changed on the Loan tab.
 - Motorbikes have their own default weekly target (70,000) and an optional break-even, also on the Loan tab.
+- Work-to-own goals: on any vehicle (Vehicles → Edit), set a start date, length in months and weekly payment. The Overview tracks what the driver has paid against the full goal, week by week, and says when the vehicle is paid off.
 - The loan can be switched off on the Loan tab. Profit is then shown without repayments, and the loan details are kept for when you switch it back on.
 - If the website is ever newer than the database, saves still go through without the missing field, and a message names the upgrade script to run.
-- Upgrading an existing database: run each script in `supabase/` that starts with `add_` (`add_motorbikes.sql`, `add_loan_switch.sql`) once in the SQL Editor. They are safe to run again.
+- Upgrading an existing database: run each script in `supabase/` that starts with `add_` (`add_motorbikes.sql`, `add_loan_switch.sql`, `add_work_to_own.sql`) once in the SQL Editor. They are safe to run again.
 - Amounts are in Tanzanian shillings.
