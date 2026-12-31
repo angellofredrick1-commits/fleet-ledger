@@ -299,3 +299,6 @@ code{font-family:var(--f-num);font-size:.9em;background:var(--surface-2);padding
 .field [aria-invalid="true"]{border-color:var(--bad);outline:2px solid var(--bad);outline-offset:0}
 
 [hidden]{display:none!important}
+
+.linkish{justify-self:start;padding:2px 0;color:var(--accent-text);font-weight:600}
+.linkish:hover{background:none;text-decoration:underline}

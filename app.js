@@ -956,36 +956,69 @@ async function exportCSV(){
 }
 
 /* ---------- auth ---------- */
+// Modes: signin, signup, forgot (ask for a reset link), newpass (opened from the reset link)
 function renderAuth(){
   document.getElementById("tabs").innerHTML="";
   document.getElementById("quick").innerHTML="";
-  const up=S.authMode==="signup";
+  const m=S.authMode,msg=S.authMsg?`<p class="status-line" role="status" style="margin:0">${esc(S.authMsg)}</p>`:"";
+  const head={signin:["Sign in to your fleet","Your cars, drivers and entries are saved to your account."],
+    signup:["Create your account","Use an email you can open. You'll get a link to confirm it."],
+    forgot:["Reset your password","Enter your account email. We'll send a link to choose a new password."],
+    newpass:["Choose a new password","You opened a reset link. Set a new password to get back into your fleet."]}[m];
+  let fields="";
+  if(m!=="newpass")fields+=`<div class="field"><label for="aEmail">Email</label><input id="aEmail" name="email" type="email" autocomplete="email" value="${esc(S.authEmail||"")}" required></div>`;
+  if(m==="signin")fields+=`<div class="field"><label for="aPass">Password</label><input id="aPass" name="password" type="password" autocomplete="current-password" required><button class="btn ghost small linkish" type="button" data-act="auth-go" data-mode="forgot">Forgot password?</button></div>`;
+  if(m==="signup")fields+=`<div class="field"><label for="aPass">Password</label><input id="aPass" name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">At least 8 characters</span></div>`;
+  if(m==="newpass")fields+=`<div class="field"><label for="aNew">New password</label><input id="aNew" name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">At least 8 characters</span></div>
+      <div class="field"><label for="aNew2">Type it again</label><input id="aNew2" name="password2" type="password" autocomplete="new-password" minlength="8" required></div>`;
+  const submit={signin:"Sign in",signup:"Create account",forgot:"Send reset link",newpass:"Save new password"}[m];
+  const alt=m==="signin"?`<button class="btn ghost" type="button" data-act="auth-go" data-mode="signup">New here? Create an account</button>`
+    :m==="newpass"?"":`<button class="btn ghost" type="button" data-act="auth-go" data-mode="signin">Back to sign in</button>`;
   document.getElementById("app").innerHTML=`<section class="panel auth">
-    <h2>${up?"Create your account":"Sign in to your fleet"}</h2>
-    <p class="muted" style="margin:0">${up?"Use an email you can open. You'll get a link to confirm it.":"Your cars, drivers and entries are saved to your account."}</p>
+    <h2>${head[0]}</h2>
+    <p class="muted" style="margin:0">${head[1]}</p>
     <form id="authForm" class="fields" style="grid-template-columns:minmax(0,1fr)" novalidate>
-      <div class="field"><label for="aEmail">Email</label><input id="aEmail" name="email" type="email" autocomplete="email" required></div>
-      <div class="field"><label for="aPass">Password</label><input id="aPass" name="password" type="password" autocomplete="${up?"new-password":"current-password"}" minlength="8" required>${up?'<span class="hint">At least 8 characters</span>':""}</div>
-      ${S.authMsg?`<p class="status-line" role="status" style="margin:0">${esc(S.authMsg)}</p>`:""}
-      <button class="btn primary" type="submit">${up?"Create account":"Sign in"}</button>
-      <button class="btn ghost" type="button" data-act="auth-mode">${up?"I already have an account":"New here? Create an account"}</button>
+      ${fields}${msg}
+      <button class="btn primary" type="submit">${submit}</button>
+      ${alt}
     </form></section>`;
 }
+function authGo(mode,msg){S.authMode=mode;S.authMsg=msg||"";renderAuth()}
 document.addEventListener("submit",async ev=>{
   if(ev.target.id!=="authForm")return;
   ev.preventDefault();
-  const o=formData(ev.target);const btn=ev.target.querySelector('[type="submit"]');
-  if(!o.email||!o.password){S.authMsg="Enter your email and password.";renderAuth();return}
+  const o=formData(ev.target),m=S.authMode,btn=ev.target.querySelector('[type="submit"]');
+  if(o.email)S.authEmail=o.email;
+  if(m==="forgot"){
+    if(!o.email){authGo("forgot","Enter your account email.");return}
+    btn.disabled=true;
+    const {error}=await S.sb.auth.resetPasswordForEmail(o.email,{redirectTo:location.origin+location.pathname});
+    btn.disabled=false;
+    if(error){authGo("forgot",/rate|seconds|too many/i.test(error.message)?"Too many reset emails were sent. Wait a few minutes and try again.":error.message);return}
+    authGo("signin","If that email has an account, a reset link is on its way. Open it on this device, and check spam if it doesn't arrive within a few minutes.");return;
+  }
+  if(m==="newpass"){
+    if((o.password||"").length<8){authGo("newpass","Use at least 8 characters.");return}
+    if(o.password!==o.password2){authGo("newpass","The two passwords don't match.");return}
+    btn.disabled=true;
+    const {error}=await S.sb.auth.updateUser({password:o.password});
+    btn.disabled=false;
+    if(error){authGo("newpass",/expired|invalid|session/i.test(error.message)?"This reset link has expired. Ask for a new one.":error.message);return}
+    S.recovering=false;S.authMode="signin";S.authMsg="";
+    try{history.replaceState(null,"",location.pathname+"#overview")}catch(e){}
+    S.status="connecting";render();loadAll();toast("Password updated. You're signed in.");return;
+  }
+  if(!o.email||!o.password){authGo(m,"Enter your email and password.");return}
   btn.disabled=true;
-  const fn=S.authMode==="signup"?S.sb.auth.signUp({email:o.email,password:o.password,options:{emailRedirectTo:location.origin}}):S.sb.auth.signInWithPassword({email:o.email,password:o.password});
+  const fn=m==="signup"?S.sb.auth.signUp({email:o.email,password:o.password,options:{emailRedirectTo:location.origin}}):S.sb.auth.signInWithPassword({email:o.email,password:o.password});
   const {data,error}=await fn;
   btn.disabled=false;
-  if(error){S.authMsg=error.message;renderAuth();return}
-  if(S.authMode==="signup"&&!data.session){S.authMsg="Check your email for a confirmation link, then come back and sign in.";S.authMode="signin";renderAuth()}
+  if(error){authGo(m,/invalid login/i.test(error.message)?"That email and password don't match. Try again, or use Forgot password.":error.message);return}
+  if(m==="signup"&&!data.session)authGo("signin","Check your email for a confirmation link, then come back and sign in.");
 });
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest("[data-act]");if(!b)return;
-  if(b.dataset.act==="auth-mode"){S.authMode=S.authMode==="signup"?"signin":"signup";S.authMsg="";renderAuth()}
+  if(b.dataset.act==="auth-go"){const e=document.getElementById("aEmail");if(e&&e.value)S.authEmail=e.value;authGo(b.dataset.mode)}
   if(b.dataset.act==="sign-out"){await S.sb.auth.signOut()}
 });
 
@@ -1016,14 +1049,20 @@ async function init(){
   if(!window.supabase||!cfgv.supabaseUrl||!cfgv.supabaseKey||/YOUR_/.test(cfgv.supabaseUrl)){
     S.status="offline";render();return;
   }
+  if(/type=recovery/.test(location.hash+location.search)){S.recovering=true;S.authMode="newpass"}
+  const expired=/error_code=otp_expired|error=access_denied/.test(location.hash+location.search);
   S.sb=window.supabase.createClient(cfgv.supabaseUrl,cfgv.supabaseKey);
   const {data}=await S.sb.auth.getSession();
   S.sb.auth.onAuthStateChange((event,session)=>{
+    if(event==="PASSWORD_RECOVERY"){S.recovering=true;S.user=session?session.user:null;authGo("newpass");return}
     const was=S.user&&S.user.id;S.user=session?session.user:null;
+    if(S.recovering&&S.user){authGo("newpass");return}
     if(!S.user){S.vehicles=[];S.drivers=[];S.entries=[];S.settings=null;S.loaded={vehicles:false,drivers:false,entries:false,settings:false};closeModal();renderAuth();return}
     if(S.user.id!==was){S.status="connecting";render();loadAll()}
   });
   S.user=data.session?data.session.user:null;
+  if(expired&&!S.user){try{history.replaceState(null,"",location.pathname)}catch(e){}authGo("forgot","That reset link has expired or was already used. Ask for a new one.");return}
+  if(S.recovering&&S.user){authGo("newpass");return}
   if(!S.user){renderAuth();return}
   render();loadAll();
 }
