@@ -37,8 +37,37 @@ button,input,select,textarea{font:inherit;color:inherit}
 .brand{display:flex;align-items:center;gap:10px;margin-right:auto;min-width:0}
 .plate-mark{font-family:var(--f-display);font-stretch:75%;font-weight:800;font-size:.8rem;letter-spacing:.06em;background:var(--accent);color:var(--accent-ink);padding:3px 7px;border-radius:4px;border:2px solid var(--ink)}
 .brand small{display:block;color:var(--muted);font-size:.78rem}
-.period{display:flex;align-items:center;gap:6px}
-.period input{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-width:0}
+.period{position:relative;display:flex;align-items:center;gap:8px}
+.month-nav{display:flex;align-items:center;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:2px}
+.icon-btn{display:inline-grid;place-items:center;width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer}
+.icon-btn:hover{background:var(--surface);color:var(--ink)}
+.month-btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 10px;border:0;border-radius:8px;background:var(--surface);color:var(--ink);font-weight:600;cursor:pointer;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.month-btn svg{color:var(--accent-text)}
+.month-btn .chev{color:var(--muted);transition:transform .15s}
+.month-btn[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.month-btn.is-all{color:var(--muted)}
+.month-pop{position:absolute;top:calc(100% + 8px);left:0;z-index:40;width:300px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px;display:grid;gap:10px}
+.pop-head{display:flex;align-items:center;justify-content:space-between}
+.pop-head b{font-family:var(--f-num);font-size:1.05rem}
+.pop-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.pop-grid button{position:relative;height:44px;border:1px solid transparent;border-radius:9px;background:var(--surface-2);color:var(--ink);font-weight:600;cursor:pointer}
+.pop-grid button:hover{border-color:var(--line);background:var(--bg)}
+.pop-grid button.now{border-color:var(--accent)}
+.pop-grid button.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.pop-grid button.future{color:var(--muted)}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--good)}
+.pop-grid .dot{position:absolute;left:50%;bottom:6px;transform:translateX(-50%)}
+.pop-grid .sel .dot{background:var(--accent-ink)}
+.pop-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:.8rem}
+.pop-foot .dot{margin-right:4px}
+.theme-toggle{position:relative;display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);cursor:pointer}
+.theme-toggle:hover{background:var(--surface)}
+.theme-toggle svg{grid-area:1/1;width:20px;height:20px}
+.theme-toggle .sun{display:none;color:var(--accent)}
+.theme-toggle[data-mode="dark"] .sun{display:block}
+.theme-toggle[data-mode="dark"] .moon{display:none}
+@media (prefers-reduced-motion:no-preference){.theme-toggle.spin svg{animation:tt-spin .4s ease}}
+@keyframes tt-spin{from{transform:rotate(-90deg) scale(.6);opacity:0}to{transform:none;opacity:1}}
 .tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;padding-block:0 0}
 .tabs::-webkit-scrollbar{display:none}
 .tab{background:none;border:0;border-bottom:3px solid transparent;padding:10px 12px 9px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap}
@@ -240,7 +269,18 @@ code{font-family:var(--f-num);font-size:.9em;background:var(--surface-2);padding
 .km{font-family:var(--f-num);font-size:.8rem;color:var(--muted);white-space:nowrap}
 
 @media (max-width:860px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:520px){.theme-switch{order:3}}
+@media (max-width:520px){
+  .top .wrap:first-child{position:relative}
+  .brand{padding-right:48px}
+  .theme-toggle{position:absolute;top:10px;right:max(16px,env(safe-area-inset-right,0px))}
+  .period{width:100%}
+  .period .eyebrow{display:none}
+  .month-nav{flex:1;min-width:0}
+  .month-btn{flex:1;min-width:0;justify-content:center}
+  #periodLabel{overflow:hidden;text-overflow:ellipsis}
+  .now-tag{display:none}
+  .month-pop{width:min(300px,calc(100vw - 24px))}
+}
 .gauge-mark.above span{top:auto;bottom:100%;margin:0 0 3px}
 .gauge{padding-top:16px}
 
