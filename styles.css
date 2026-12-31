@@ -100,6 +100,16 @@ main{padding-block:20px 60px;display:grid;gap:20px}
 .kpi .v{font-family:var(--f-num);font-size:1.35rem;font-weight:600;margin-top:4px;overflow-wrap:anywhere}
 .kpi .s{font-size:.82rem;color:var(--muted);margin-top:2px}
 .kpi.net{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.kpi-link{position:relative;display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s}
+.kpi-link .go{position:absolute;top:14px;right:14px;color:var(--muted);opacity:.55;transition:opacity .15s,transform .15s}
+.kpi-link:hover,.kpi-link:focus-visible{border-color:var(--accent);box-shadow:var(--shadow)}
+.kpi-link:hover .go,.kpi-link:focus-visible .go{opacity:1;color:var(--accent-text);transform:translateX(3px)}
+.kpi-link.net .go{color:inherit}
+.kpi-link:active{transform:scale(.985)}
+.kpi-link .eyebrow{padding-right:22px}
+@media (prefers-reduced-motion:no-preference){.kpi-link:hover{transform:translateY(-2px)}}
+@keyframes flash{0%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 0 transparent}}
+.flash{animation:flash 1.6s ease-out}
 .kpi.net .eyebrow,.kpi.net .s{color:inherit;opacity:.75}
 .pos{color:var(--good)} .neg{color:var(--bad)}
 .kpi.net .pos,.kpi.net .neg{color:inherit}

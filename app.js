@@ -292,12 +292,12 @@ function viewOverview(){
   const costKm=t.km>0?t.exp/t.km:null;
 
   let out=`<section class="kpis" aria-label="Summary for ${esc(periodName())}">
-    <div class="kpi"><div class="eyebrow">Earnings</div><div class="v pos">${tsh(t.inc)}</div><div class="s">Hesabu ${tsh(t.hes)}</div></div>
-    <div class="kpi"><div class="eyebrow">Expenses</div><div class="v neg">${tsh(t.exp)}</div><div class="s">${list.filter(e=>e.type==="expense").length} entries</div></div>
-    <div class="kpi"><div class="eyebrow">Loan repayment</div>${loanOn()?`<div class="v">${tsh(loan)}</div><div class="s">${S.period==="all"?loanPaidCount()+" months due so far":(loan?"Due this month":"Outside loan schedule")}</div>`:`<div class="v muted">Off</div><div class="s">Not counted. <button class="btn small ghost" type="button" data-act="tab" data-tab="loan" style="padding:0 4px">Change</button></div>`}</div>
-    <div class="kpi net"><div class="eyebrow">Net profit</div><div class="v">${tsh(net)}</div><div class="s">${esc(periodName())}, ${loanOn()?"after loan":"no loan counted"}</div></div>
-    <div class="kpi"><div class="eyebrow">Profit margin</div><div class="v ${pctCls(netMargin)}">${pctTxt(netMargin)}</div><div class="s">${loanOn()?`After loan. Before loan: <span class="${pctCls(opMargin)}">${pctTxt(opMargin)}</span>`:"No loan counted"}</div></div>
-    <div class="kpi"><div class="eyebrow">Distance covered</div><div class="v">${kmTxt(t.km)}</div><div class="s">${pk!=null?`${tsh(pk)} earned per km${costKm!=null?` · ${tsh(costKm)} cost per km`:""}`:"Add km from the GPS app when you record hesabu"}</div></div>
+    <button type="button" class="kpi kpi-link" data-act="kpi" data-go="earnings" title="See every earning in this period"><svg class="go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><div class="eyebrow">Earnings</div><div class="v pos">${tsh(t.inc)}</div><div class="s">Hesabu ${tsh(t.hes)}</div></button>
+    <button type="button" class="kpi kpi-link" data-act="kpi" data-go="expenses" title="See every expense in this period"><svg class="go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><div class="eyebrow">Expenses</div><div class="v neg">${tsh(t.exp)}</div><div class="s">${list.filter(e=>e.type==="expense").length} entries</div></button>
+    <button type="button" class="kpi kpi-link" data-act="kpi" data-go="loan" title="Open loan and target settings"><svg class="go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><div class="eyebrow">Loan repayment</div>${loanOn()?`<div class="v">${tsh(loan)}</div><div class="s">${S.period==="all"?loanPaidCount()+" months due so far":(loan?"Due this month":"Outside loan schedule")}</div>`:`<div class="v muted">Off</div><div class="s">Not counted. Tap to change.</div>`}</button>
+    <button type="button" class="kpi kpi-link net" data-act="kpi" data-go="net" title="See profit for each vehicle"><svg class="go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><div class="eyebrow">Net profit</div><div class="v">${tsh(net)}</div><div class="s">${esc(periodName())}, ${loanOn()?"after loan":"no loan counted"}</div></button>
+    <button type="button" class="kpi kpi-link" data-act="kpi" data-go="margin" title="Compare margin by vehicle"><svg class="go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><div class="eyebrow">Profit margin</div><div class="v ${pctCls(netMargin)}">${pctTxt(netMargin)}</div><div class="s">${loanOn()?`After loan. Before loan: <span class="${pctCls(opMargin)}">${pctTxt(opMargin)}</span>`:"No loan counted"}</div></button>
+    <button type="button" class="kpi kpi-link" data-act="kpi" data-go="distance" title="${t.km?"See the hesabu entries with distance logged":"Record hesabu with the km from the GPS app"}"><svg class="go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><div class="eyebrow">Distance covered</div><div class="v">${kmTxt(t.km)}</div><div class="s">${pk!=null?`${tsh(pk)} earned per km${costKm!=null?` · ${tsh(costKm)} cost per km`:""}`:"Add km from the GPS app when you record hesabu"}</div></button>
   </section>`;
 
   out+=weekTrackerHTML();
@@ -319,7 +319,7 @@ function viewOverview(){
 
   out+=`<section class="panel"><div class="panel-head"><h2>Last 12 months</h2><div class="legend"><span><i style="background:var(--good)"></i>Earnings</span><span><i style="background:var(--bad)"></i>Expenses</span>${loanOn()?'<span><i style="background:var(--loan)"></i>Loan</span>':""}<span><i style="background:var(--accent);border-radius:50%"></i>Net</span></div></div><div class="chart-wrap">${chartSVG()}</div></section>`;
 
-  out+=`<section class="panel"><div class="panel-head"><h2>By vehicle</h2><span class="muted">${esc(periodName())}</span></div>${vehicleTable(list)}</section>`;
+  out+=`<section class="panel" id="byVehicle"><div class="panel-head"><h2>By vehicle</h2><span class="muted">${esc(periodName())}</span></div>${vehicleTable(list)}</section>`;
 
   const recent=[...S.entries].sort(byDateDesc).slice(0,6);
   out+=`<section class="panel"><div class="panel-head"><h2>Recent entries</h2><button class="btn small ghost" type="button" data-act="tab" data-tab="entries">See all</button></div>${recent.length?`<div class="entry-list">${recent.map(entryRow).join("")}</div>`:`<p class="muted">No entries yet.</p>`}</section>`;
@@ -488,6 +488,23 @@ function goalSummaryText(start,months,weekly){
 function updGoalSum(){
   const f=document.getElementById("vehicleForm"),out=document.getElementById("vGoalSum");
   if(f&&out)out.innerHTML=goalSummaryText(f.elements.goalStart.value,f.elements.goalMonths.value,f.elements.goalWeekly.value||f.elements.weeklyTarget.value);
+}
+/* ---------- overview tiles lead to where the number comes from ---------- */
+function gotoTab(tab){S.tab=tab;try{history.replaceState(null,"","#"+tab)}catch(e){location.hash=tab}render();window.scrollTo({top:0})}
+function goKpi(k){
+  if(k==="earnings"||k==="expenses"){S.filter={vehicle:"",type:k==="earnings"?"income":"expense",cat:""};gotoTab("entries");return}
+  if(k==="loan"){gotoTab("loan");return}
+  if(k==="net"){gotoTab("vehicles");return}
+  if(k==="margin"){const el=document.getElementById("byVehicle");if(!el)return;
+    const top=el.getBoundingClientRect().top+window.scrollY-(document.querySelector(".top")?.offsetHeight||0)-12;
+    window.scrollTo({top,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+    el.classList.remove("flash");void el.offsetWidth;el.classList.add("flash");return}
+  if(k==="distance"){
+    if(S.entries.some(e=>inPeriod(e.date)&&num(e.distanceKm)>0)){S.filter={vehicle:"",type:"income",cat:"Weekly hesabu"};gotoTab("entries");return}
+    if(!S.canWrite){toast("No distance has been logged in this period.");return}
+    if(!S.vehicles.length){toast("Add a vehicle first.");openModal({kind:"vehicle"});return}
+    openModal({kind:"entry",type:"income"});setTimeout(()=>{const f=document.getElementById("eKm");if(f)f.focus()},60);
+  }
 }
 function byDateDesc(a,b){return (b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0)}
 
@@ -791,6 +808,7 @@ document.addEventListener("click",async ev=>{
       const want=b.dataset.on==="1";if(want===loanOn()||!S.canWrite)break;
       const c=cfg(),body={loanAmount:c.loanAmount,rate:c.rate,years:c.years,startMonth:c.startMonth,breakEven:c.breakEven,defaultTarget:c.defaultTarget,defaultTargetBike:c.defaultTargetBike,breakEvenBike:c.breakEvenBike,loanEnabled:want};
       b.disabled=true;await saveSettings(body,want?"Loan switched on":"Loan switched off");break;}
+    case "kpi":goKpi(b.dataset.go);break;
     case "tab":S.tab=b.dataset.tab;try{history.replaceState(null,"","#"+S.tab)}catch(e){location.hash=S.tab}render();window.scrollTo({top:0});break;
     case "period-all":setPeriod(S.period==="all"?monthKey(new Date()):"all");break;
     case "period-step":setPeriod(addMonths(S.period==="all"?monthKey(new Date()):S.period,Number(b.dataset.step)));break;
