@@ -213,12 +213,38 @@ async function assignDriver(vehicleId,driverId){
   await save("vehicles",v.id,body);
 }
 
+/* ---------- period picker ---------- */
+function monthsWithEntries(){const s=new Set();for(const e of S.entries)if(e.date)s.add(e.date.slice(0,7));return s}
+function renderPeriodPop(){
+  const pop=document.getElementById("periodPop");if(!pop||pop.hidden)return;
+  const y=S.popYear,cur=monthKey(new Date()),has=monthsWithEntries();
+  const names=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  pop.innerHTML=`<div class="pop-head">
+      <button class="icon-btn" type="button" data-act="pop-year" data-step="-1" aria-label="Previous year"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <b>${y}</b>
+      <button class="icon-btn" type="button" data-act="pop-year" data-step="1" aria-label="Next year"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+    </div>
+    <div class="pop-grid" role="grid">${names.map((n,i)=>{const k=y+"-"+pad(i+1);
+      return `<button type="button" role="gridcell" data-act="period-pick" data-month="${k}" class="${k===S.period?"sel":""} ${k===cur?"now":""} ${k>cur?"future":""}" aria-pressed="${k===S.period}" aria-label="${monthLabel(k)}${has.has(k)?", has entries":""}">${n}${has.has(k)?'<i class="dot" aria-hidden="true"></i>':""}</button>`}).join("")}</div>
+    <div class="pop-foot"><span class="muted"><i class="dot" aria-hidden="true"></i> has entries</span><span class="actions"><button class="btn small" type="button" data-act="period-pick" data-month="${cur}">This month</button><button class="btn small" type="button" data-act="period-pick" data-month="all">All time</button></span></div>`;
+}
+function openPeriodPop(open){
+  const pop=document.getElementById("periodPop"),btn=document.getElementById("periodBtn");if(!pop)return;
+  if(open==null)open=pop.hidden;
+  pop.hidden=!open;btn.setAttribute("aria-expanded",String(open));
+  if(open){S.popYear=Number((S.period==="all"?monthKey(new Date()):S.period).slice(0,4));renderPeriodPop();
+    const f=pop.querySelector(".sel")||pop.querySelector(".now")||pop.querySelector("[data-month]");if(f)f.focus()}
+}
+function setPeriod(k){S.period=k;openPeriodPop(false);render()}
+
 /* ---------- render: chrome ---------- */
 function renderChrome(){
   const counts={vehicles:S.vehicles.length,drivers:S.drivers.length,entries:S.entries.length};
   document.getElementById("tabs").innerHTML=TABS.map(([k,l])=>`<button class="tab" type="button" data-act="tab" data-tab="${k}" ${S.tab===k?'aria-current="page"':""}>${l}${counts[k]!=null?`<span class="count">${counts[k]}</span>`:""}</button>`).join("");
-  const pm=document.getElementById("periodMonth");
-  if(document.activeElement!==pm)pm.value=S.period==="all"?"":S.period;
+  const cur=monthKey(new Date());
+  document.getElementById("periodLabel").innerHTML=S.period==="all"?"All time":esc(monthLabel(S.period))+(S.period===cur?'<span class="now-tag"> · now</span>':"");
+  document.getElementById("periodBtn").classList.toggle("is-all",S.period==="all");
+  renderPeriodPop();
   const pa=document.getElementById("periodAll");
   pa.className="btn small"+(S.period==="all"?" primary":"");
   document.getElementById("quick").innerHTML=(S.canWrite&&S.user?
@@ -766,7 +792,11 @@ document.addEventListener("click",async ev=>{
       const c=cfg(),body={loanAmount:c.loanAmount,rate:c.rate,years:c.years,startMonth:c.startMonth,breakEven:c.breakEven,defaultTarget:c.defaultTarget,defaultTargetBike:c.defaultTargetBike,breakEvenBike:c.breakEvenBike,loanEnabled:want};
       b.disabled=true;await saveSettings(body,want?"Loan switched on":"Loan switched off");break;}
     case "tab":S.tab=b.dataset.tab;try{history.replaceState(null,"","#"+S.tab)}catch(e){location.hash=S.tab}render();window.scrollTo({top:0});break;
-    case "period-all":S.period=S.period==="all"?monthKey(new Date()):"all";render();break;
+    case "period-all":setPeriod(S.period==="all"?monthKey(new Date()):"all");break;
+    case "period-step":setPeriod(addMonths(S.period==="all"?monthKey(new Date()):S.period,Number(b.dataset.step)));break;
+    case "period-open":openPeriodPop();break;
+    case "pop-year":S.popYear+=Number(b.dataset.step);renderPeriodPop();break;
+    case "period-pick":setPeriod(b.dataset.month);document.getElementById("periodBtn").focus();break;
     case "new-entry":if(!S.vehicles.length&&b.dataset.type==="income"){toast("Add a vehicle first.");openModal({kind:"vehicle"});break}openModal({kind:"entry",type:b.dataset.type,vehicle:b.dataset.vehicle||""});break;
     case "edit-entry":openModal({kind:"entry",id:b.dataset.id});break;
     case "new-vehicle":openModal({kind:"vehicle"});break;
@@ -801,7 +831,6 @@ document.addEventListener("input",ev=>{
 });
 document.addEventListener("change",ev=>{
   const t=ev.target;
-  if(t.id==="periodMonth"){if(t.value){S.period=t.value;render()}return}
   if(t.dataset&&t.dataset.filter){S.filter[t.dataset.filter]=t.value;if(t.dataset.filter==="type")S.filter.cat="";render();return}
   if(t.id==="vGoalOn"){document.querySelectorAll("#vehicleForm .goalf").forEach(e=>e.hidden=!t.checked);updGoalSum();return}
   if(/^v(Goal|Target)/.test(t.id))updGoalSum();
@@ -811,7 +840,19 @@ document.addEventListener("change",ev=>{
   if(t.id==="eVeh"){const kh=document.getElementById("eKmHint");if(kh)kh.textContent="Read it from the GPS tracking app for this car"+lastKmHint(t.value);const v=vById(t.value);const drv=document.getElementById("eDrv");if(drv)drv.value=v&&v.driverId?v.driverId:"";
     const amt=document.getElementById("eAmt"),cat=document.getElementById("eCat");if(v&&amt&&!amt.value&&cat&&cat.value==="Weekly hesabu")amt.value=vTarget(v)}
 });
-document.addEventListener("keydown",ev=>{if(ev.key==="Escape"&&S.modal)closeModal()});
+document.addEventListener("keydown",ev=>{
+  const pop=document.getElementById("periodPop");
+  if(ev.key==="Escape"&&pop&&!pop.hidden){openPeriodPop(false);document.getElementById("periodBtn").focus();return}
+  if(ev.key==="Escape"&&S.modal)closeModal();
+  // arrow keys move around the month grid
+  const cell=ev.target.closest&&ev.target.closest(".pop-grid [data-month]");
+  if(cell&&/^Arrow/.test(ev.key)){const cells=[...pop.querySelectorAll(".pop-grid [data-month]")],i=cells.indexOf(cell);
+    const d={ArrowLeft:-1,ArrowRight:1,ArrowUp:-3,ArrowDown:3}[ev.key];const n=cells[i+d];if(n){n.focus();ev.preventDefault()}}
+});
+document.addEventListener("pointerdown",ev=>{
+  const pop=document.getElementById("periodPop");
+  if(pop&&!pop.hidden&&!ev.target.closest("#periodPop,#periodBtn"))openPeriodPop(false);
+});
 window.addEventListener("hashchange",()=>{const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h)&&h!==S.tab){S.tab=h;render()}});
 
 document.addEventListener("submit",async ev=>{
